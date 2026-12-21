@@ -15,10 +15,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
-// 테스트용 더미 비밀번호 (실제 비밀 아님). Mongo 는 지연 연결이라 기동에 필요 없고, health 만 mongo 지표를 꺼서 200 을 본다.
+// 테스트용 더미 비밀번호 (실제 비밀 아님). Mongo 는 지연 연결이라 인덱스 생성만 끄면 기동에 필요 없고, health 만 mongo 지표를 꺼서 200 을 본다.
 @SpringBootTest(properties = {
         "aiops.console.password=test-password",
-        "management.health.mongodb.enabled=false"})
+        "management.health.mongodb.enabled=false",
+        "aiops.decision.ensure-index=false"})
 class SecurityTests {
 
     @Autowired
