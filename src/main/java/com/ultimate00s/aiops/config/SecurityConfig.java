@@ -28,6 +28,8 @@ public class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a
                         .requestMatchers("/actuator/health").permitAll()
+                        // Alertmanager 는 Basic 이 아니라 bearer 를 쓴다. 컨트롤러가 직접 검증한다.
+                        .requestMatchers("/internal/v1/alerts").permitAll()
                         .anyRequest().authenticated())
                 .httpBasic(b -> b.authenticationEntryPoint(SecurityConfig::unauthorized))
                 .build();

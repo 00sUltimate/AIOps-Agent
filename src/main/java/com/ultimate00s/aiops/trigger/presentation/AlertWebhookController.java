@@ -1,0 +1,62 @@
+package com.ultimate00s.aiops.trigger.presentation;
+
+import com.ultimate00s.aiops.config.AiopsProperties;
+import com.ultimate00s.aiops.config.BusinessException;
+import com.ultimate00s.aiops.config.ErrorCode;
+import com.ultimate00s.aiops.trigger.application.AlertTriggerService;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+class AlertWebhookController {
+
+    private static final Logger log = LoggerFactory.getLogger(AlertWebhookController.class);
+
+    private final byte[] expected;
+    private final AlertTriggerService service;
+
+    AlertWebhookController(AiopsProperties props, AlertTriggerService service) {
+        this.expected = ("Bearer " + props.webhook().token()).getBytes(StandardCharsets.UTF_8);
+        this.service = service;
+    }
+
+    // Alertmanager 본문에서 쓰는 필드만 받는다 (나머지는 무시).
+    record Payload(List<Alert> alerts) {
+    }
+
+    record Alert(String status, Map<String, String> labels) {
+    }
+
+    @PostMapping("/internal/v1/alerts")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    void receive(@RequestHeader(name = "Authorization", required = false) String authorization,
+            @RequestBody Payload payload) {
+        // 상수 시간 비교. 토큰은 로그에 남기지 않는다.
+        if (authorization == null
+                || !MessageDigest.isEqual(authorization.getBytes(StandardCharsets.UTF_8), expected)) {
+            throw new BusinessException(ErrorCode.ERR_UNAUTHORIZED, "웹훅 토큰이 올바르지 않습니다.");
+        }
+        Set<String> targets = new LinkedHashSet<>();
+        for (Alert alert : payload.alerts() == null ? List.<Alert>of() : payload.alerts()) {
+            String target = alert.labels() == null ? null : alert.labels().get("aiops_target");
+            if ("firing".equals(alert.status()) && target != null && service.knows(target)) {
+                targets.add(target);
+            } else {
+                log.info("처리 대상이 아닌 알림 무시: status={}, target={}", alert.status(), target);
+            }
+        }
+        targets.forEach(service::onFiring);
+    }
+}

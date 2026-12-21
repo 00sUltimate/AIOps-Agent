@@ -37,7 +37,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mongodb.MongoDBContainer;
 
 @Testcontainers
-@SpringBootTest(properties = "aiops.console.password=test-password")
+@SpringBootTest(properties = {"aiops.console.password=test-password", "aiops.webhook.token=test-token"})
 class DecisionApiTests {
 
     @Container

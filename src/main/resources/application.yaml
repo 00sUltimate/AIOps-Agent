@@ -16,3 +16,31 @@ aiops:
     username: ${AIOPS_CONSOLE_USERNAME:admin}
     # 기본값 없음 — 비어 있으면 기동 실패
     password: ${AIOPS_CONSOLE_PASSWORD:}
+  mode: ${AIOPS_MODE:DRY_RUN}            # OFF | DRY_RUN | AUTO
+  webhook:
+    # 기본값 없음 — 비어 있으면 기동 실패
+    token: ${AIOPS_WEBHOOK_TOKEN:}
+  prometheus:
+    base-url: ${AIOPS_PROMETHEUS_URL:http://localhost:9090}
+  policy:
+    ai-calls-per-hour-limit: 20
+    min-confidence: 0.6
+    active-decision-window: 15m          # IN_PROGRESS 판단을 활성으로 보는 최대 시간
+    verify-delay: 2m
+    targets:
+      "[ecs:was-api]":
+        resource: "ECS / WAS"
+        alert-only: false
+        cooldown: 5m
+        rules:
+          cpu_high:    { title: "WAS CPU 임계치 초과", promql: "avg(process_cpu_usage{application=\"was-api\"})", threshold: 0.7, weight: 1.0, severity: warning, unit: percent }
+          p95_high:    { title: "WAS 응답 지연 상승", promql: "histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket[3m])) by (le))", threshold: 0.8, weight: 1.0, severity: warning, unit: seconds }
+          error_5xx:   { title: "WAS 5xx 비율 상승", promql: "sum(rate(http_server_requests_seconds_count{status=~\"5..\"}[2m])) / sum(rate(http_server_requests_seconds_count[2m]))", threshold: 0.02, weight: 1.0, severity: critical, unit: percent }
+      "[postgres:main]":
+        resource: "PostgreSQL / PgBouncer"
+        rules:
+          conn_high:   { title: "PostgreSQL 연결 포화", promql: "sum(pg_stat_activity_count) / max(pg_settings_max_connections)", threshold: 0.8, weight: 1.0, severity: warning, unit: percent }
+      "[redis:main]":
+        resource: "Redis / Sentinel"
+        alert-only: true
+        rules: {}

@@ -1,0 +1,51 @@
+package com.ultimate00s.aiops.trigger.application;
+
+import com.ultimate00s.aiops.config.AiopsProperties.Rule;
+import com.ultimate00s.aiops.trigger.domain.MetricsClient;
+import com.ultimate00s.aiops.trigger.domain.RuleResult;
+import com.ultimate00s.aiops.trigger.domain.Severity;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.OptionalDouble;
+import org.springframework.stereotype.Component;
+
+@Component
+public class ThresholdEvaluator {
+
+    private static final double PASS_SCORE = 1.0;
+
+    private final MetricsClient metrics;
+
+    public ThresholdEvaluator(MetricsClient metrics) {
+        this.metrics = metrics;
+    }
+
+    /** title 은 임계값을 가장 크게 넘은 규칙의 것이고, 넘은 규칙이 없으면 null. */
+    public record Evaluation(List<RuleResult> results, double score, boolean passed, boolean allEmpty, String title) {
+    }
+
+    public Evaluation evaluate(Map<String, Rule> rules) {
+        List<RuleResult> results = new ArrayList<>();
+        double score = 0;
+        boolean criticalBreached = false;
+        for (var entry : rules.entrySet()) {
+            Rule rule = entry.getValue();
+            OptionalDouble value = metrics.query(rule.promql());
+            boolean breached = value.isPresent() && value.getAsDouble() > rule.threshold();
+            results.add(new RuleResult(entry.getKey(), rule.title(), value.isPresent() ? value.getAsDouble() : null,
+                    rule.threshold(), rule.severity(), rule.unit(), breached));
+            // 임계값 0 인 규칙은 비율을 정의할 수 없어 점수에서 뺀다 (critical 판정에는 쓰인다).
+            if (value.isPresent() && rule.threshold() > 0) {
+                score += rule.weight() * Math.max(0, (value.getAsDouble() - rule.threshold()) / rule.threshold());
+            }
+            criticalBreached |= breached && rule.severity() == Severity.CRITICAL;
+        }
+        boolean allEmpty = results.stream().allMatch(r -> r.value() == null);
+        String title = results.stream().filter(RuleResult::breached)
+                .max(Comparator.comparingDouble(r -> (r.value() - r.threshold()) / (r.threshold() > 0 ? r.threshold() : 1)))
+                .map(RuleResult::title).orElse(null);
+        return new Evaluation(List.copyOf(results), score, score >= PASS_SCORE || criticalBreached, allEmpty, title);
+    }
+}
