@@ -1,0 +1,18 @@
+spring:
+  application:
+    name: aiops-agent
+  mongodb:
+    # Boot 4 의 속성 키 (Boot 3 의 spring.data.mongodb.uri 가 아니다)
+    uri: ${AIOPS_MONGODB_URI:mongodb://localhost:27017/aiops}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+aiops:
+  console:
+    username: ${AIOPS_CONSOLE_USERNAME:admin}
+    # 기본값 없음 — 비어 있으면 기동 실패
+    password: ${AIOPS_CONSOLE_PASSWORD:}
