@@ -48,10 +48,12 @@ class SecurityTests {
 
     @Test
     void startupFailsWithoutPassword() {
-        // 환경변수에 값이 있어도 빈 값으로 덮어 검증한다.
+        // 명령행 인자는 환경변수보다 우선순위가 높아 AIOPS_CONSOLE_PASSWORD 가 설정된 셸에서도 빈 값이 적용된다.
         assertThatThrownBy(() -> new SpringApplicationBuilder(AiopsAgentApplication.class)
-                .properties("aiops.console.password=", "server.port=0")
-                .run())
+                .run("--aiops.console.password=", "--server.port=0",
+                        "--aiops.decision.ensure-index=false", "--management.health.mongodb.enabled=false"))
+                // 비밀번호 바인딩 검증 때문에 실패했는지 (다른 기동 실패가 아닌지) 구별한다.
+                .hasStackTraceContaining("aiops.console")
                 .hasStackTraceContaining("password");
     }
 }
