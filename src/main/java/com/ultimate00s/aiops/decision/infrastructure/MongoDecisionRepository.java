@@ -2,12 +2,11 @@ package com.ultimate00s.aiops.decision.infrastructure;
 
 import static org.springframework.data.mongodb.core.query.Criteria.where;
 
+import com.ultimate00s.aiops.config.DailySequence;
 import com.ultimate00s.aiops.decision.domain.Decision;
 import com.ultimate00s.aiops.decision.domain.DecisionRepository;
 import com.ultimate00s.aiops.decision.domain.Outcome;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -16,25 +15,21 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 import org.bson.Document;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
-import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Repository;
 
 @Repository
 class MongoDecisionRepository implements DecisionRepository {
 
-    private static final String COUNTERS = "aiops_counters";
-    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
-    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyyMMdd");
-
     private final MongoTemplate mongo;
+    private final DailySequence sequence;
 
-    MongoDecisionRepository(MongoTemplate mongo) {
+    MongoDecisionRepository(MongoTemplate mongo, DailySequence sequence) {
         this.mongo = mongo;
+        this.sequence = sequence;
     }
 
     @Override
@@ -49,17 +44,22 @@ class MongoDecisionRepository implements DecisionRepository {
 
     @Override
     public String nextId(Instant decidedAt) {
-        String day = DAY.format(decidedAt.atZone(KST));
-        // findAndModify + upsert 는 원자적이라 같은 날 동시 호출에서도 seq 가 겹치지 않는다.
-        Document counter = mongo.findAndModify(
-                Query.query(where("_id").is("decision-" + day)),
-                new Update().inc("seq", 1),
-                FindAndModifyOptions.options().upsert(true).returnNew(true),
-                Document.class, COUNTERS);
-        if (counter == null) {
-            throw new IllegalStateException("판단 ID 카운터를 갱신하지 못했습니다: " + day);
-        }
-        return "DEC-%s-%03d".formatted(day, counter.getInteger("seq"));
+        return sequence.next("decision", "DEC", decidedAt);
+    }
+
+    @Override
+    public boolean existsActiveSince(String target, Instant since) {
+        return mongo.exists(Query.query(where("target").is(target)
+                .and("outcome").in(Outcome.IN_PROGRESS, Outcome.PENDING_APPROVAL)
+                .and("decidedAt").gte(since)), Decision.class);
+    }
+
+    @Override
+    public boolean existsExecutedSince(String target, Instant since) {
+        // shortcut: 쿨다운을 실행 시각이 아니라 감지 시각 (decidedAt) 기준으로 잰다, 판단 기록에 실행 시각 필드가 생기면 그것으로 바꾼다
+        return mongo.exists(Query.query(where("target").is(target)
+                .and("outcome").is(Outcome.EXECUTED)
+                .and("decidedAt").gte(since)), Decision.class);
     }
 
     @Override

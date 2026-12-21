@@ -16,6 +16,12 @@ public interface DecisionRepository {
     /** KST 날짜 기준 {@code DEC-yyyyMMdd-NNN} 을 발급한다. 동시 호출에도 겹치지 않는다. */
     String nextId(Instant decidedAt);
 
+    /** 같은 대상의 IN_PROGRESS · PENDING_APPROVAL 판단이 since 이후에 있는가 (트리거 억제용). */
+    boolean existsActiveSince(String target, Instant since);
+
+    /** 같은 대상의 EXECUTED 판단이 since 이후에 있는가 (쿨다운 판정용). */
+    boolean existsExecutedSince(String target, Instant since);
+
     Optional<Decision> findById(String id);
 
     SearchResult search(Search search);

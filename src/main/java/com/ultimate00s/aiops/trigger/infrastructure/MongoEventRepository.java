@@ -1,0 +1,58 @@
+package com.ultimate00s.aiops.trigger.infrastructure;
+
+import static org.springframework.data.mongodb.core.query.Criteria.where;
+
+import com.ultimate00s.aiops.config.DailySequence;
+import com.ultimate00s.aiops.trigger.domain.EventRepository;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Status;
+import com.ultimate00s.aiops.trigger.domain.RuleResult;
+import java.time.Instant;
+import java.util.List;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.stereotype.Repository;
+
+@Repository
+class MongoEventRepository implements EventRepository {
+
+    private final MongoTemplate mongo;
+    private final DailySequence sequence;
+
+    MongoEventRepository(MongoTemplate mongo, DailySequence sequence) {
+        this.mongo = mongo;
+        this.sequence = sequence;
+    }
+
+    @Override
+    public String nextId(Instant at) {
+        return sequence.next("event", "EVT", at);
+    }
+
+    @Override
+    public void insert(IncidentEvent event) {
+        mongo.insert(event);
+    }
+
+    @Override
+    public boolean mergeOpen(String target, List<RuleResult> rules, double score, Instant firedAt) {
+        return mongo.updateFirst(Query.query(where("target").is(target).and("status").is(Status.OPEN)),
+                new Update().set("rules", rules).set("score", score).set("lastFiredAt", firedAt),
+                IncidentEvent.class).getMatchedCount() > 0;
+    }
+
+    @Override
+    public long closeStaleOpen(String target, Instant before, Instant at) {
+        return mongo.updateMulti(
+                Query.query(where("target").is(target).and("status").is(Status.OPEN).and("openedAt").lt(before)),
+                new Update().set("status", Status.CLOSED).set("closedAt", at), IncidentEvent.class)
+                .getModifiedCount();
+    }
+
+    @Override
+    public void close(String id, Instant at) {
+        mongo.updateFirst(Query.query(where("_id").is(id)),
+                new Update().set("status", Status.CLOSED).set("closedAt", at), IncidentEvent.class);
+    }
+}

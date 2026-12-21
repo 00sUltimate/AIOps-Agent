@@ -18,6 +18,8 @@ import org.springframework.web.context.WebApplicationContext;
 // 테스트용 더미 비밀번호 (실제 비밀 아님). Mongo 는 지연 연결이라 인덱스 생성만 끄면 기동에 필요 없고, health 만 mongo 지표를 꺼서 200 을 본다.
 @SpringBootTest(properties = {
         "aiops.console.password=test-password",
+        "aiops.webhook.token=test-token",
+        "aiops.trigger.ensure-index=false",
         "management.health.mongodb.enabled=false",
         "aiops.decision.ensure-index=false"})
 class SecurityTests {
@@ -47,11 +49,31 @@ class SecurityTests {
     }
 
     @Test
+    void startupFailsWithoutWebhookToken() {
+        assertThatThrownBy(() -> new SpringApplicationBuilder(AiopsAgentApplication.class)
+                .properties("server.port=0")
+                .run("--aiops.console.password=test-password", "--aiops.webhook.token="))
+                .hasStackTraceContaining("aiops.webhook.token");
+    }
+
+    @Test
+    void startupFailsWhenRuleThresholdIsMissing() {
+        String rule = "--aiops.policy.targets[t1].rules.r1.";
+        assertThatThrownBy(() -> new SpringApplicationBuilder(AiopsAgentApplication.class)
+                .properties("server.port=0")
+                .run("--aiops.console.password=test-password", "--aiops.webhook.token=test-token",
+                        "--aiops.policy.targets[t1].resource=R", rule + "title=T", rule + "promql=p",
+                        rule + "weight=1", rule + "severity=warning", rule + "unit=percent"))
+                .hasStackTraceContaining("threshold");
+    }
+
+    @Test
     void startupFailsWithoutPassword() {
         // 명령행 인자는 환경변수보다 우선순위가 높아 AIOPS_CONSOLE_PASSWORD 가 설정된 셸에서도 빈 값이 적용된다.
         assertThatThrownBy(() -> new SpringApplicationBuilder(AiopsAgentApplication.class)
-                .run("--aiops.console.password=", "--server.port=0",
-                        "--aiops.decision.ensure-index=false", "--management.health.mongodb.enabled=false"))
+                .run("--aiops.console.password=", "--aiops.webhook.token=test-token", "--server.port=0",
+                        "--aiops.decision.ensure-index=false", "--aiops.trigger.ensure-index=false",
+                        "--management.health.mongodb.enabled=false"))
                 // 비밀번호 바인딩 검증 때문에 실패했는지 (다른 기동 실패가 아닌지) 구별한다.
                 .hasStackTraceContaining("aiops.console")
                 .hasStackTraceContaining("password");
