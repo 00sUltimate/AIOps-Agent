@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 판단 내역 · 00sUltimate</title>
+<link rel="stylesheet" href="console.css">
+</head>
+<body>
+<header class="gh">
+  <a class="brand" href="index.html">
+    <span class="mark">00</span>
+    <span class="wordmark"><span class="wm1">00sUltimate</span><span class="wm2">/</span><span class="wm3">AI Core</span><span class="wm4">판단 내역</span></span>
+  </a>
+  <div class="ctx"><span>AWS · ap-northeast-2</span><span class="chip">읽기 전용</span></div>
+</header>
+<main class="main">
+  <div class="page-heading">
+    <div>
+      <h1>AI 판단 내역</h1>
+      <p class="sub">AI 코어가 수집한 이벤트, 판단 및 조치 결과를 확인합니다.</p>
+    </div>
+    <div class="sel" style="width:200px">
+      <select id="hours" aria-label="기간">
+        <option value="1">최근&nbsp;1시간&nbsp;&nbsp;·&nbsp;&nbsp;KST</option>
+        <option value="6">최근&nbsp;6시간&nbsp;&nbsp;·&nbsp;&nbsp;KST</option>
+        <option value="24" selected>최근&nbsp;24시간&nbsp;&nbsp;·&nbsp;&nbsp;KST</option>
+        <option value="168">최근&nbsp;7일&nbsp;&nbsp;·&nbsp;&nbsp;KST</option>
+        <option value="720">최근&nbsp;30일&nbsp;&nbsp;·&nbsp;&nbsp;KST</option>
+      </select>
+    </div>
+  </div>
+
+  <section class="cards" aria-label="집계">
+    <div class="metric"><span class="m-label">전체 판단</span><span class="m-value" id="m-total">–</span><span class="m-note" id="n-total">&nbsp;</span></div>
+    <div class="metric"><span class="m-label">실행 성공</span><span class="m-value" id="m-executed" style="color:#087e72">–</span><span class="m-note">조치 완료</span></div>
+    <div class="metric"><span class="m-label">조치 없음</span><span class="m-value" id="m-noAction" style="color:#536574">–</span><span class="m-note">관측 및 유지</span></div>
+    <div class="metric"><span class="m-label">확인 필요</span><span class="m-value" id="m-check" style="color:#986311">–</span><span class="m-note" id="n-check">&nbsp;</span></div>
+  </section>
+
+  <div class="filters">
+    <label class="search">
+      <span class="sr">검색</span>
+      <input type="search" id="q" placeholder="판단 ID, 이벤트, 판단 내용 검색" autocomplete="off">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#1e1e1e" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="m11 11 3.5 3.5"/></svg>
+    </label>
+    <div class="sel" style="width:126px"><select id="outcome" aria-label="결과">
+      <option value="">결과: 전체</option>
+      <option value="EXECUTED">결과: 실행 성공</option>
+      <option value="NO_ACTION">결과: 조치 없음</option>
+      <option value="NEEDS_CHECK">결과: 확인 필요</option>
+      <option value="POLICY_BLOCKED">결과: 정책 차단</option>
+      <option value="EXECUTION_FAILED">결과: 실행 실패</option>
+      <option value="PENDING_APPROVAL">결과: 승인 필요</option>
+      <option value="DRY_RUN">결과: 기록만</option>
+      <option value="IN_PROGRESS">결과: 진행 중</option>
+    </select></div>
+    <div class="sel" style="width:150px"><select id="resource" aria-label="리소스"><option value="">리소스: 전체</option></select></div>
+    <div class="sel" style="width:148px"><select id="event" aria-label="이벤트"><option value="">이벤트: 전체</option></select></div>
+    <button type="button" class="btn" id="refresh">새로고침</button>
+  </div>
+
+  <section class="table" aria-label="판단 내역">
+    <div class="t-head">
+      <div class="t-title"><h2>전체 판단 내역</h2><span class="t-count" id="t-count"></span></div>
+      <span class="t-sort">최신순  ↓</span>
+    </div>
+    <div class="scroll">
+      <div class="grid th"><span>판단 시각 (KST)</span><span>이벤트 / 리소스</span><span>AI 판단 / 근거 요약</span><span>결과</span><span>판단 ID</span><span>처리 시간</span><span></span></div>
+      <div id="rows"></div>
+    </div>
+    <div class="pager"><span class="p-info" id="p-info"></span><nav class="pages" id="pages" aria-label="페이지"></nav></div>
+  </section>
+
+  <footer class="foot"><span>00sUltimate / AI Core</span><span>읽기 전용 콘솔</span></footer>
+</main>
+<script type="module" src="list.js"></script>
+</body>
+</html>

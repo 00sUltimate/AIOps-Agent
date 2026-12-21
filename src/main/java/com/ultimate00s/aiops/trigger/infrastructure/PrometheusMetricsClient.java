@@ -35,7 +35,13 @@ class PrometheusMetricsClient implements MetricsClient {
                 || value.size() < 2) {
             throw new IllegalStateException("Prometheus 응답 형식이 올바르지 않습니다");
         }
-        double parsed = Double.parseDouble(String.valueOf(value.get(1)));
+        // Prometheus 는 무한대를 "+Inf" · "-Inf" 로 준다 (Double.parseDouble 은 "Infinity" 만 읽는다).
+        String raw = String.valueOf(value.get(1));
+        double parsed = switch (raw) {
+            case "+Inf", "Inf" -> Double.POSITIVE_INFINITY;
+            case "-Inf" -> Double.NEGATIVE_INFINITY;
+            default -> Double.parseDouble(raw);
+        };
         return Double.isNaN(parsed) ? OptionalDouble.empty() : OptionalDouble.of(parsed);
     }
 

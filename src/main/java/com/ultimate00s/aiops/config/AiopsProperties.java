@@ -80,8 +80,8 @@ public record AiopsProperties(
     }
 
     public record Policy(
-            @Positive int aiCallsPerHourLimit,
-            @DecimalMin("0.0") @DecimalMax("1.0") double minConfidence,
+            @NotNull @Positive Integer aiCallsPerHourLimit,
+            @NotNull @DecimalMin("0.0") @DecimalMax("1.0") Double minConfidence,
             @NotNull Duration activeDecisionWindow,
             @NotNull Duration verifyDelay,
             @NotNull Map<String, @Valid Target> targets) {
@@ -99,7 +99,7 @@ public record AiopsProperties(
         }
     }
 
-    public record Rule(@NotBlank String title, @NotBlank String promql, @PositiveOrZero double threshold,
-            @PositiveOrZero double weight, @NotNull Severity severity, @NotNull Unit unit) {
+    public record Rule(@NotBlank String title, @NotBlank String promql, @NotNull @PositiveOrZero Double threshold,
+            @NotNull @PositiveOrZero Double weight, @NotNull Severity severity, @NotNull Unit unit) {
     }
 }

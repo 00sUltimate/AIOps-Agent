@@ -56,6 +56,7 @@ class MongoDecisionRepository implements DecisionRepository {
 
     @Override
     public boolean existsExecutedSince(String target, Instant since) {
+        // shortcut: 쿨다운을 실행 시각이 아니라 감지 시각 (decidedAt) 기준으로 잰다, 판단 기록에 실행 시각 필드가 생기면 그것으로 바꾼다
         return mongo.exists(Query.query(where("target").is(target)
                 .and("outcome").is(Outcome.EXECUTED)
                 .and("decidedAt").gte(since)), Decision.class);

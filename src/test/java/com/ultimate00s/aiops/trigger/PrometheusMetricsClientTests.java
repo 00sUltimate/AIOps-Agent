@@ -70,6 +70,15 @@ class PrometheusMetricsClientTests {
     }
 
     @Test
+    void readsPrometheusInfinity() throws Exception {
+        MetricsClient c = client();
+        response.set("{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{},\"value\":[1,\"+Inf\"]}]}}");
+        assertThat(c.query("x").getAsDouble()).isEqualTo(Double.POSITIVE_INFINITY);
+        response.set("{\"status\":\"success\",\"data\":{\"result\":[{\"metric\":{},\"value\":[1,\"-Inf\"]}]}}");
+        assertThat(c.query("x").getAsDouble()).isEqualTo(Double.NEGATIVE_INFINITY);
+    }
+
+    @Test
     void emptyResultAndNaNAreEmpty() throws Exception {
         MetricsClient c = client();
         response.set("{\"status\":\"success\",\"data\":{\"resultType\":\"vector\",\"result\":[]}}");
