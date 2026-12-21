@@ -22,6 +22,9 @@ public interface DecisionRepository {
     /** 같은 대상의 EXECUTED 판단이 since 이후에 있는가 (쿨다운 판정용). */
     boolean existsExecutedSince(String target, Instant since);
 
+    /** since 이후 판단 중 decidedBy 가 같은 것의 수 (AI 호출 시간당 상한용). */
+    long countDecidedBySince(Decision.DecidedBy decidedBy, Instant since);
+
     Optional<Decision> findById(String id);
 
     SearchResult search(Search search);

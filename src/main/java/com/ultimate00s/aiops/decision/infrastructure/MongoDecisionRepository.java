@@ -62,6 +62,11 @@ class MongoDecisionRepository implements DecisionRepository {
     }
 
     @Override
+    public long countDecidedBySince(Decision.DecidedBy decidedBy, Instant since) {
+        return mongo.count(Query.query(where("decidedBy").is(decidedBy).and("decidedAt").gte(since)), Decision.class);
+    }
+
+    @Override
     public Optional<Decision> findById(String id) {
         return Optional.ofNullable(mongo.findById(id, Decision.class));
     }

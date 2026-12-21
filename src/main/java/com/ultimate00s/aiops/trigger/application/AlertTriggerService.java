@@ -92,6 +92,8 @@ public class AlertTriggerService {
                 handler.handle(event);
             } catch (RuntimeException e) {
                 log.error("판단 요청 처리 실패: eventId={}", event.id(), e);
+                // 이벤트가 OPEN 으로 남으면 같은 대상의 새 알림이 계속 병합만 되어 대상이 영구히 막힌다.
+                events.close(event.id(), clock.instant());
             }
         });
     }

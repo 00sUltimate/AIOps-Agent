@@ -74,6 +74,7 @@ class AlertWebhookTests {
         metrics.values.clear();
         metrics.queried.clear();
         handler.handled.clear();
+        handler.fail = false;
     }
 
     String promql(String target, String rule) {
@@ -115,6 +116,18 @@ class AlertWebhookTests {
             assertThat(e.rules()).hasSize(3);
         });
         assertThat(handler.handled).hasSize(1);
+    }
+
+    @Test
+    void handlerFailureStillClosesEvent() throws Exception {
+        set("cpu_high", 1.5);
+        handler.fail = true;
+        fire(WAS).andExpect(status().isAccepted());
+        assertThat(handler.handled).hasSize(1);
+        assertThat(events()).singleElement().satisfies(e -> {
+            assertThat(e.status()).isEqualTo(Status.CLOSED);
+            assertThat(e.closedAt()).isNotNull();
+        });
     }
 
     @Test

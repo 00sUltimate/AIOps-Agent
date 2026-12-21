@@ -11,24 +11,72 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.util.StringUtils;
 import org.springframework.validation.annotation.Validated;
 
-// 이 record 는 aiops.* 중 트리거가 쓰는 부분만 받는다 (console 등 나머지는 무시). 모르는 enum 값은 바인딩에서 거부된다.
+// 이 record 는 aiops.* 중 트리거 · 에이전트가 쓰는 부분만 받는다 (console 은 ConsoleProperties). 모르는 enum 값은 바인딩에서 거부된다.
 @Validated
 @ConfigurationProperties("aiops")
 public record AiopsProperties(
         @NotNull Mode mode,
+        @NotBlank String region,
         @Valid @NotNull Webhook webhook,
         @Valid @NotNull Prometheus prometheus,
-        @Valid @NotNull Policy policy) {
+        @Valid @NotNull Logs logs,
+        @Valid @NotNull Llm llm,
+        @Valid @NotNull Policy policy,
+        @Valid @NotNull Aws aws) {
 
     // 토큰은 기본값이 없다 — 비어 있으면 기동이 실패한다.
     public record Webhook(@NotBlank String token) {
     }
 
     public record Prometheus(@NotBlank String baseUrl) {
+    }
+
+    public record Logs(@NotBlank String collection, @NotBlank String timeField) {
+    }
+
+    // base-url · api-key · model 은 비어 있어도 기동한다 — 그때는 모든 판단이 기본 정책으로 기록된다.
+    public record Llm(String baseUrl, String apiKey, String model, @NotNull Duration requestTimeout,
+            @NotNull Duration totalTimeout, @Positive int maxTurns) {
+
+        public boolean configured() {
+            return StringUtils.hasText(baseUrl) && StringUtils.hasText(apiKey) && StringUtils.hasText(model);
+        }
+
+        // 기본 toString 은 api-key 를 그대로 찍는다 — 로그 · 예외 메시지로 새지 않게 가린다.
+        @Override
+        public String toString() {
+            return "Llm[baseUrl=%s, model=%s, apiKey=***]".formatted(baseUrl, model);
+        }
+    }
+
+    // 비어 있는 항목은 해당 도구 · 조치를 "설정되지 않음" 으로 막는다 (기동은 된다).
+    public record Aws(@Valid @NotNull Ecs ecs, String targetGroupArn, @Valid @NotNull Asg asg,
+            List<String> rebootableInstanceIds) {
+
+        public Aws {
+            rebootableInstanceIds = rebootableInstanceIds == null ? List.of() : List.copyOf(rebootableInstanceIds);
+        }
+    }
+
+    public record Ecs(String cluster, String service, @Positive int minCount, @Positive int maxCount,
+            @Positive int maxStep) {
+
+        public boolean configured() {
+            return StringUtils.hasText(cluster) && StringUtils.hasText(service);
+        }
+    }
+
+    public record Asg(List<String> names, @Positive int maxStep) {
+
+        public Asg {
+            names = names == null ? List.of() : List.copyOf(names);
+        }
     }
 
     public record Policy(
