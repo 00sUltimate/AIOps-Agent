@@ -43,6 +43,14 @@ class MongoEventRepository implements EventRepository {
     }
 
     @Override
+    public long closeStaleOpen(String target, Instant before, Instant at) {
+        return mongo.updateMulti(
+                Query.query(where("target").is(target).and("status").is(Status.OPEN).and("openedAt").lt(before)),
+                new Update().set("status", Status.CLOSED).set("closedAt", at), IncidentEvent.class)
+                .getModifiedCount();
+    }
+
+    @Override
     public void close(String id, Instant at) {
         mongo.updateFirst(Query.query(where("_id").is(id)),
                 new Update().set("status", Status.CLOSED).set("closedAt", at), IncidentEvent.class);

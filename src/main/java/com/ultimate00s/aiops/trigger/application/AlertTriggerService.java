@@ -67,6 +67,11 @@ public class AlertTriggerService {
             return;
         }
         Instant now = clock.instant();
+        // 처리 중이던 작업이 재시작으로 사라졌다면 OPEN 이 영구히 남는다 — window 보다 오래된 것은 닫고 새로 연다.
+        long stale = events.closeStaleOpen(target, now.minus(props.policy().activeDecisionWindow()), now);
+        if (stale > 0) {
+            log.warn("오래된 OPEN 이벤트를 닫음: target={}, count={}", target, stale);
+        }
         if (events.mergeOpen(target, eval.results(), eval.score(), now)) {
             log.info("진행 중 이벤트에 병합: target={}", target);
             return;
@@ -78,8 +83,11 @@ public class AlertTriggerService {
             events.insert(event);
         } catch (DuplicateKeyException e) {
             // 동시 웹훅이 먼저 OPEN 을 만들었다 — 병합으로 처리한다.
-            log.info("동시 발화 — 진행 중 이벤트에 병합: target={}", target);
-            events.mergeOpen(target, eval.results(), eval.score(), now);
+            if (events.mergeOpen(target, eval.results(), eval.score(), now)) {
+                log.info("동시 발화 — 진행 중 이벤트에 병합: target={}", target);
+            } else {
+                log.warn("동시 발화 직후 진행 중 이벤트가 이미 닫혀 병합하지 못함: target={}", target);
+            }
             return;
         }
         if (reason != null) {
@@ -92,6 +100,12 @@ public class AlertTriggerService {
                 handler.handle(event);
             } catch (RuntimeException e) {
                 log.error("판단 요청 처리 실패: eventId={}", event.id(), e);
+                // 닫지 않으면 이 대상의 이후 발화가 모두 병합만 돼 판단 요청이 다시 나가지 않는다.
+                try {
+                    events.close(event.id(), clock.instant());
+                } catch (RuntimeException closeError) {
+                    log.error("실패한 이벤트를 닫지 못함: eventId={}", event.id(), closeError);
+                }
             }
         });
     }

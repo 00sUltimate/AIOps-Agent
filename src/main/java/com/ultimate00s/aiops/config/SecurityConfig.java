@@ -1,5 +1,6 @@
 package com.ultimate00s.aiops.config;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -27,6 +28,8 @@ public class SecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a
+                        // 처리되지 않은 예외는 /error 로 디스패치되는데, 여기서 인증에 걸리면 5xx 가 401 로 바뀐다.
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/actuator/health").permitAll()
                         // Alertmanager 는 Basic 이 아니라 bearer 를 쓴다. 컨트롤러가 직접 검증한다.
                         .requestMatchers("/internal/v1/alerts").permitAll()

@@ -15,5 +15,8 @@ public interface EventRepository {
     /** 같은 대상의 OPEN 이벤트를 갱신한다. 없으면 false. */
     boolean mergeOpen(String target, List<RuleResult> rules, double score, Instant firedAt);
 
+    /** 같은 대상의 OPEN 이벤트 중 openedAt 이 before 보다 오래된 것을 닫고 닫은 개수를 돌려준다. */
+    long closeStaleOpen(String target, Instant before, Instant at);
+
     void close(String id, Instant at);
 }

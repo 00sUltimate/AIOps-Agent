@@ -59,6 +59,19 @@ class ThresholdEvaluatorTests {
     }
 
     @Test
+    void infinityBreachesWithoutBreakingScoreOrTitle() {
+        Map<String, Rule> rules = new LinkedHashMap<>();
+        rules.put("a", rule("a", 10, 1.0, Severity.WARNING));
+        rules.put("b", rule("b", 10, 1.0, Severity.WARNING));
+        Evaluation e = eval(Map.of("a", Double.POSITIVE_INFINITY, "b", 20.0), rules);
+        assertThat(e.score()).isEqualTo(Double.POSITIVE_INFINITY);
+        assertThat(e.passed()).isTrue();
+        assertThat(e.title()).isEqualTo("a");
+        Evaluation low = eval(Map.of("a", Double.NEGATIVE_INFINITY), Map.of("a", rule("a", 10, 1.0, Severity.WARNING)));
+        assertThat(low.passed()).isFalse();
+    }
+
+    @Test
     void emptyValuesAreFlagged() {
         Evaluation e = eval(Map.of(), Map.of("a", rule("a", 10, 1.0, Severity.CRITICAL)));
         assertThat(e.allEmpty()).isTrue();

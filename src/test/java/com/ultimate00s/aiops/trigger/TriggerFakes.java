@@ -20,10 +20,14 @@ class TriggerFakes {
     static class FakeMetrics implements MetricsClient {
         final Map<String, Double> values = new ConcurrentHashMap<>();
         final List<String> queried = new CopyOnWriteArrayList<>();
+        volatile RuntimeException failure;
 
         @Override
         public OptionalDouble query(String promql) {
             queried.add(promql);
+            if (failure != null) {
+                throw failure;
+            }
             Double v = values.get(promql);
             return v == null ? OptionalDouble.empty() : OptionalDouble.of(v);
         }
@@ -31,10 +35,14 @@ class TriggerFakes {
 
     static class RecordingHandler implements IncidentHandler {
         final List<IncidentEvent> handled = new CopyOnWriteArrayList<>();
+        volatile RuntimeException failure;
 
         @Override
         public void handle(IncidentEvent event) {
             handled.add(event);
+            if (failure != null) {
+                throw failure;
+            }
         }
     }
 

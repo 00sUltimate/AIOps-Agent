@@ -74,6 +74,7 @@ class AlertWebhookTests {
         metrics.values.clear();
         metrics.queried.clear();
         handler.handled.clear();
+        handler.failure = null;
     }
 
     String promql(String target, String rule) {
@@ -99,7 +100,11 @@ class AlertWebhookTests {
     }
 
     void decision(Outcome outcome, Instant at) {
-        decisions.save(new Decision(decisions.nextId(at), null, at, "t", WAS, "ECS / WAS", "r", "d", "r", "s", outcome,
+        decision(WAS, outcome, at);
+    }
+
+    void decision(String target, Outcome outcome, Instant at) {
+        decisions.save(new Decision(decisions.nextId(at), null, at, "t", target, "ECS / WAS", "r", "d", "r", "s", outcome,
                 Mode.AUTO, DecidedBy.AI, 1L, null, null, null, null, null, null, null, null, null));
     }
 
@@ -192,6 +197,87 @@ class AlertWebhookTests {
             assertThat(e.suppressReason()).isEqualTo(SuppressReason.COOLDOWN);
         });
         assertThat(handler.handled).isEmpty();
+    }
+
+    @Test
+    void pendingApprovalInsideWindowSuppresses() throws Exception {
+        set("cpu_high", 1.5);
+        decision(Outcome.PENDING_APPROVAL, Instant.now().minus(1, ChronoUnit.MINUTES));
+        fire(WAS);
+        assertThat(events()).singleElement().extracting(IncidentEvent::suppressReason)
+                .isEqualTo(SuppressReason.ACTIVE_DECISION);
+        assertThat(handler.handled).isEmpty();
+    }
+
+    @Test
+    void otherTargetDecisionsDoNotSuppress() throws Exception {
+        set("cpu_high", 1.5);
+        decision("postgres:main", Outcome.IN_PROGRESS, Instant.now().minus(1, ChronoUnit.MINUTES));
+        decision("postgres:main", Outcome.EXECUTED, Instant.now().minus(1, ChronoUnit.MINUTES));
+        fire(WAS);
+        assertThat(events()).singleElement().extracting(IncidentEvent::status).isEqualTo(Status.OPEN);
+        assertThat(handler.handled).hasSize(1);
+    }
+
+    @Test
+    void executedOutsideCooldownDoesNotSuppress() throws Exception {
+        set("cpu_high", 1.5);
+        decision(Outcome.EXECUTED, Instant.now().minus(10, ChronoUnit.MINUTES)); // cooldown(5m) 밖
+        fire(WAS);
+        assertThat(events()).singleElement().extracting(IncidentEvent::status).isEqualTo(Status.OPEN);
+        assertThat(handler.handled).hasSize(1);
+    }
+
+    @Test
+    void handlerFailureClosesEventSoNextFiringRequestsAgain() throws Exception {
+        set("cpu_high", 1.5);
+        handler.failure = new IllegalStateException("처리 실패");
+        fire(WAS).andExpect(status().isAccepted());
+        assertThat(events()).singleElement().satisfies(e -> {
+            assertThat(e.status()).isEqualTo(Status.CLOSED);
+            assertThat(e.closedAt()).isNotNull();
+        });
+        handler.failure = null;
+        fire(WAS);
+        assertThat(handler.handled).hasSize(2);
+        assertThat(events().stream().filter(e -> e.status() == Status.OPEN)).hasSize(1);
+    }
+
+    @Test
+    void staleOpenEventExpiresAndNewOneOpens() throws Exception {
+        set("cpu_high", 1.5);
+        Instant old = Instant.now().minus(1, ChronoUnit.HOURS); // window(15m) 보다 오래됨
+        mongo.insert(new IncidentEvent("EVT-OLD", WAS, "ECS / WAS", "old", List.of(), 1.0, Status.OPEN, null, old, old,
+                null));
+        fire(WAS);
+        assertThat(mongo.findById("EVT-OLD", IncidentEvent.class)).satisfies(e -> {
+            assertThat(e.status()).isEqualTo(Status.CLOSED);
+            assertThat(e.closedAt()).isNotNull();
+        });
+        assertThat(events().stream().filter(e -> e.status() == Status.OPEN)).hasSize(1);
+        assertThat(handler.handled).hasSize(1);
+    }
+
+    @Test
+    void freshOpenEventIsNotExpired() throws Exception {
+        set("cpu_high", 1.5);
+        fire(WAS);
+        fire(WAS);
+        assertThat(events()).singleElement().extracting(IncidentEvent::status).isEqualTo(Status.OPEN);
+        assertThat(handler.handled).hasSize(1);
+    }
+
+    @Test
+    void infiniteValueBreachesAndIsStored() throws Exception {
+        set("p95_high", Double.POSITIVE_INFINITY);
+        fire(WAS).andExpect(status().isAccepted());
+        assertThat(events()).singleElement().satisfies(e -> {
+            assertThat(e.title()).isEqualTo("WAS 응답 지연 상승");
+            assertThat(e.score()).isEqualTo(Double.POSITIVE_INFINITY);
+            assertThat(e.rules().stream().filter(r -> r.name().equals("p95_high")).findFirst().get().value())
+                    .isEqualTo(Double.POSITIVE_INFINITY);
+        });
+        assertThat(handler.handled).hasSize(1);
     }
 
     @Test
