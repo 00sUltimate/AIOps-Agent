@@ -17,11 +17,23 @@ aiops:
     # 기본값 없음 — 비어 있으면 기동 실패
     password: ${AIOPS_CONSOLE_PASSWORD:}
   mode: ${AIOPS_MODE:DRY_RUN}            # OFF | DRY_RUN | AUTO
+  region: ${AWS_REGION:ap-northeast-2}
   webhook:
     # 기본값 없음 — 비어 있으면 기동 실패
     token: ${AIOPS_WEBHOOK_TOKEN:}
   prometheus:
     base-url: ${AIOPS_PROMETHEUS_URL:http://localhost:9090}
+  logs:
+    collection: ${AIOPS_LOG_COLLECTION:app_logs}   # MongoDB 에 적재된 로그 컬렉션
+    time-field: timestamp
+  llm:
+    # 셋 중 하나라도 비면 AI 를 부르지 않고 모든 판단을 기본 정책 (NO_ACTION) 으로 기록한다
+    base-url: ${AIOPS_LLM_BASE_URL:}     # OpenAI 호환 게이트웨이. 예 https://gateway.example/v1
+    api-key: ${AIOPS_LLM_API_KEY:}
+    model: ${AIOPS_LLM_MODEL:}
+    request-timeout: 30s
+    total-timeout: 120s
+    max-turns: 8
   policy:
     ai-calls-per-hour-limit: 20
     min-confidence: 0.6
@@ -44,3 +56,16 @@ aiops:
         resource: "Redis / Sentinel"
         alert-only: true
         rules: {}
+  aws:
+    # 값에 ${...} 가 들어가 flow 스타일 ({ }) 대신 블록 스타일로 쓴다
+    ecs:
+      cluster: ${AIOPS_ECS_CLUSTER:}
+      service: ${AIOPS_ECS_SERVICE:}
+      min-count: 1
+      max-count: 6
+      max-step: 2
+    target-group-arn: ${AIOPS_TARGET_GROUP_ARN:}
+    asg:
+      names: ${AIOPS_ASG_NAMES:}          # 쉼표 구분 allowlist
+      max-step: 1
+    rebootable-instance-ids: ${AIOPS_REBOOTABLE_INSTANCE_IDS:}

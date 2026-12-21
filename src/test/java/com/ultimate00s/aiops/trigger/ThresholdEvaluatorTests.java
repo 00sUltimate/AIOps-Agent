@@ -10,7 +10,6 @@ import com.ultimate00s.aiops.trigger.domain.Severity;
 import com.ultimate00s.aiops.trigger.domain.Unit;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.OptionalDouble;
 import org.junit.jupiter.api.Test;
 
 class ThresholdEvaluatorTests {
@@ -20,9 +19,9 @@ class ThresholdEvaluatorTests {
     }
 
     Evaluation eval(Map<String, Double> values, Map<String, Rule> rules) {
-        return new ThresholdEvaluator(
-                q -> values.containsKey(q) ? OptionalDouble.of(values.get(q)) : OptionalDouble.empty())
-                .evaluate(rules);
+        TriggerFakes.FakeMetrics metrics = new TriggerFakes.FakeMetrics();
+        metrics.values.putAll(values);
+        return new ThresholdEvaluator(metrics).evaluate(rules);
     }
 
     @Test

@@ -63,6 +63,12 @@ class MongoDecisionRepository implements DecisionRepository {
     }
 
     @Override
+    public long countAiAttemptsSince(Instant since) {
+        return mongo.count(Query.query(where("decidedAt").gte(since).orOperator(
+                where("decidedBy").is(Decision.DecidedBy.AI), where("aiError").ne(null))), Decision.class);
+    }
+
+    @Override
     public Optional<Decision> findById(String id) {
         return Optional.ofNullable(mongo.findById(id, Decision.class));
     }

@@ -1,0 +1,566 @@
+package com.ultimate00s.aiops.agent.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+
+import com.ultimate00s.aiops.agent.AgentFakes;
+import com.ultimate00s.aiops.agent.AgentFakes.FakeCloud;
+import com.ultimate00s.aiops.agent.AgentFakes.FakeLlm;
+import com.ultimate00s.aiops.agent.AgentFakes.FakeMetrics;
+import com.ultimate00s.aiops.agent.cloud.CloudGateway.AsgState;
+import com.ultimate00s.aiops.agent.cloud.CloudGateway.EcsService;
+import com.ultimate00s.aiops.agent.llm.ChatResponse;
+import com.ultimate00s.aiops.agent.llm.LlmTimeoutException;
+import com.ultimate00s.aiops.agent.llm.ToolCall;
+import com.ultimate00s.aiops.agent.policy.PolicyValidator;
+import com.ultimate00s.aiops.agent.tool.AgentTools;
+import com.ultimate00s.aiops.config.AiopsProperties;
+import com.ultimate00s.aiops.config.AiopsProperties.Llm;
+import com.ultimate00s.aiops.decision.domain.Decision;
+import com.ultimate00s.aiops.decision.domain.Decision.DecidedBy;
+import com.ultimate00s.aiops.decision.domain.Decision.ExecutionStatus;
+import com.ultimate00s.aiops.decision.domain.Decision.Message;
+import com.ultimate00s.aiops.decision.domain.Decision.Mode;
+import com.ultimate00s.aiops.decision.domain.Decision.TimelineEntry;
+import com.ultimate00s.aiops.decision.domain.DecisionRepository;
+import com.ultimate00s.aiops.decision.domain.Outcome;
+import com.ultimate00s.aiops.trigger.domain.EventRepository;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Status;
+import com.ultimate00s.aiops.trigger.domain.RuleResult;
+import com.ultimate00s.aiops.trigger.domain.Severity;
+import com.ultimate00s.aiops.trigger.domain.Unit;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
+import java.util.List;
+import org.bson.Document;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.AdditionalAnswers;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.http.HttpStatus;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mongodb.MongoDBContainer;
+import tools.jackson.databind.json.JsonMapper;
+
+@Testcontainers
+@SpringBootTest(properties = {"aiops.console.password=test-password", "aiops.webhook.token=test-token",
+        "aiops.mode=AUTO", "aiops.policy.verify-delay=0s",
+        "aiops.llm.base-url=http://127.0.0.1:9/v1", "aiops.llm.api-key=sk-live-SECRETKEY", "aiops.llm.model=m",
+        "aiops.aws.ecs.cluster=prod", "aiops.aws.ecs.service=was", "aiops.aws.asg.names=asg-a",
+        "aiops.aws.target-group-arn=arn:tg", "aiops.aws.rebootable-instance-ids=i-ok"})
+class AgentIncidentHandlerTests {
+
+    @Container
+    @ServiceConnection
+    static final MongoDBContainer MONGO = new MongoDBContainer("mongo:7");
+
+    static final String WAS = "ecs:was-api";
+    static final String CPU_PROMQL = "avg(process_cpu_usage{application=\"was-api\"})";
+
+    @Autowired AiopsProperties props;
+    @Autowired MongoTemplate mongo;
+    @Autowired DecisionRepository decisions;
+    @Autowired EventRepository events;
+    @Autowired JsonMapper json;
+    @Autowired Clock clock;
+
+    FakeLlm llm;
+    FakeCloud cloud;
+    FakeMetrics metrics;
+
+    @BeforeEach
+    void setUp() {
+        mongo.remove(new Query(), IncidentEvent.class);
+        mongo.remove(new Query(), Decision.class);
+        mongo.remove(new Query(), "aiops_counters");
+        mongo.remove(new Query(), "app_logs");
+        llm = new FakeLlm();
+        cloud = new FakeCloud();
+        cloud.asgs.put("asg-a", new AsgState("asg-a", 1, 4, 2, List.of()));
+        metrics = new FakeMetrics();
+    }
+
+    AgentIncidentHandler handler(AiopsProperties p, DecisionRepository repo) {
+        AgentTools tools = new AgentTools(p, metrics, cloud, mongo, repo, json, clock);
+        return new AgentIncidentHandler(p, new DecisionAgent(p, llm, tools, json, clock),
+                new PolicyValidator(p, cloud), cloud, metrics, repo, events, clock);
+    }
+
+    AgentIncidentHandler handler(AiopsProperties p) {
+        return handler(p, decisions);
+    }
+
+    AgentIncidentHandler handler() {
+        return handler(props);
+    }
+
+    IncidentEvent openEvent() {
+        Instant at = Instant.now().minusSeconds(3);
+        IncidentEvent e = new IncidentEvent(events.nextId(at), WAS, "ECS / WAS", "WAS CPU 임계치 초과",
+                List.of(new RuleResult("cpu_high", "WAS CPU 임계치 초과", 0.89, 0.7, Severity.WARNING, Unit.PERCENT,
+                        true)),
+                1.2, Status.OPEN, null, at, at, null);
+        events.insert(e);
+        return e;
+    }
+
+    static String submit(String action, String params, double confidence) {
+        return """
+                {"diagnosis":"WAS_SATURATION","action":"%s","params":%s,"decisionTitle":"ECS 태스크 2개 추가",
+                 "reasonSummary":"요청 지연 증가 · CPU 89%%","summary":"CPU 포화로 태스크를 늘린다","confidence":%s,
+                 "evidence":[{"name":"WAS CPU","value":"89%%","note":"임계치 70%%","breached":true}],
+                 "evidenceNote":"최근 10분 상승","alternatives":[{"title":"EC2 인스턴스 추가","description":"용량 확보"}]}
+                """.formatted(action, params, confidence);
+    }
+
+    Decision only() {
+        List<Decision> all = mongo.findAll(Decision.class);
+        assertThat(all).hasSize(1);
+        return all.get(0);
+    }
+
+    IncidentEvent event(String id) {
+        return mongo.findById(id, IncidentEvent.class);
+    }
+
+    List<String> stages(Decision d) {
+        return d.timeline().stream().map(TimelineEntry::stage).toList();
+    }
+
+    @Test
+    void multiTurnToolsThenSubmitIsRecordedWithTranscript() {
+        IncidentEvent e = openEvent();
+        llm.call("describe_ecs_service", "{}")
+                .call("query_metrics", "{\"promql\":\"up\"}")
+                .submit(submit("NO_ACTION", "{}", 0.7));
+
+        handler().handle(e);
+
+        Decision d = only();
+        assertThat(llm.requests).hasSize(3);
+        assertThat(d.decidedBy()).isEqualTo(DecidedBy.AI);
+        assertThat(d.outcome()).isEqualTo(Outcome.NO_ACTION);
+        assertThat(d.id()).matches("DEC-\\d{8}-001");
+        assertThat(d.eventId()).isEqualTo(e.id());
+        assertThat(d.region()).isEqualTo("ap-northeast-2");
+        assertThat(d.mode()).isEqualTo(Mode.AUTO);
+        assertThat(d.durationMs()).isNotNull().isPositive();
+        assertThat(d.evidence().source()).isEqualTo("Prometheus / MongoDB 로그");
+        assertThat(d.options().get(0).selected()).isTrue();
+        assertThat(d.options().get(1).selected()).isFalse();
+        assertThat(d.transcript()).extracting(Message::role)
+                .containsExactly("system", "user", "assistant", "tool", "assistant", "tool", "assistant");
+        assertThat(d.transcript()).extracting(Message::toolName).containsSubsequence("describe_ecs_service",
+                "describe_ecs_service", "query_metrics", "query_metrics", "submit_decision");
+        assertThat(d.transcript().get(3).content()).contains("desiredCount");
+        assertThat(stages(d)).containsExactly("이벤트 감지", "AI 판단 완료", "정책 검사 통과");
+        assertThat(cloud.executions).isEmpty();
+        assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
+    }
+
+    @Test
+    void autoPassedL2ExecutesOnceAndVerifies() {
+        IncidentEvent e = openEvent();
+        metrics.values.put(CPU_PROMQL, 0.55);
+        llm.call("describe_ecs_service", "{}").submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":4}", 0.82));
+
+        handler().handle(e);
+
+        Decision d = only();
+        assertThat(cloud.executions).containsExactly("UpdateService prod/was 4");
+        assertThat(d.outcome()).isEqualTo(Outcome.EXECUTED);
+        assertThat(d.action().type()).isEqualTo("ECS_SCALE_OUT");
+        assertThat(d.action().level()).isEqualTo("L2");
+        assertThat(d.policy().passed()).isTrue();
+        assertThat(d.execution().operation()).isEqualTo("UpdateService");
+        assertThat(d.execution().target()).isEqualTo("ECS / WAS");
+        assertThat(d.execution().status()).isEqualTo(ExecutionStatus.SUCCESS);
+        assertThat(d.verification()).singleElement().satisfies(v -> {
+            assertThat(v.before()).isEqualTo("89%");
+            assertThat(v.after()).isEqualTo("55%");
+            assertThat(v.improved()).isTrue();
+        });
+        assertThat(stages(d)).containsExactly("이벤트 감지", "AI 판단 완료", "정책 검사 통과", "조치 실행", "조치 검증 완료");
+        assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
+    }
+
+    @Test
+    void verificationFailureStillExecuted() {
+        IncidentEvent e = openEvent();
+        metrics.failure = () -> new IllegalStateException("prometheus down");
+        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9));
+
+        handler().handle(e);
+
+        Decision d = only();
+        assertThat(d.outcome()).isEqualTo(Outcome.EXECUTED);
+        assertThat(d.verification()).isEmpty();
+        assertThat(d.timeline().getLast().detail()).contains("검증 실패");
+    }
+
+    @Test
+    void dryRunDoesNotExecute() {
+        IncidentEvent e = openEvent();
+        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":4}", 0.82));
+
+        handler(AgentFakes.withMode(props, Mode.DRY_RUN)).handle(e);
+
+        Decision d = only();
+        assertThat(cloud.executions).isEmpty();
+        assertThat(d.outcome()).isEqualTo(Outcome.DRY_RUN);
+        assertThat(d.execution().status()).isEqualTo(ExecutionStatus.SKIPPED);
+        assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
+    }
+
+    void assertBlocked(String action, String params, double confidence, String violation) {
+        IncidentEvent e = openEvent();
+        llm.submit(submit(action, params, confidence));
+        handler().handle(e);
+        Decision d = only();
+        assertThat(cloud.executions).isEmpty();
+        assertThat(d.outcome()).isEqualTo(Outcome.POLICY_BLOCKED);
+        assertThat(d.policy().passed()).isFalse();
+        assertThat(d.policy().violations()).contains(violation);
+        assertThat(stages(d)).contains("정책 검사 차단");
+        assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
+    }
+
+    @Test
+    void desiredCountOutOfRangeIsBlocked() {
+        cloud.ecs = new EcsService(5, 5, 0, 1, false);
+        assertBlocked("ECS_SCALE_OUT", "{\"desiredCount\":7}", 0.9, PolicyValidator.OUT_OF_RANGE);
+    }
+
+    @Test
+    void stepTooLargeIsBlocked() {
+        assertBlocked("ECS_SCALE_OUT", "{\"desiredCount\":5}", 0.9, PolicyValidator.STEP_TOO_LARGE);
+    }
+
+    @Test
+    void deploymentInProgressIsBlocked() {
+        cloud.ecs = new EcsService(2, 2, 1, 2, true);
+        assertBlocked("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9, PolicyValidator.DEPLOYMENT_IN_PROGRESS);
+    }
+
+    @Test
+    void asgOutsideAllowlistIsBlocked() {
+        assertBlocked("ASG_SET_DESIRED", "{\"name\":\"asg-evil\",\"desiredCapacity\":3}", 0.9,
+                PolicyValidator.ASG_NOT_ALLOWED);
+    }
+
+    @Test
+    void unknownActionIsBlockedAtL4() {
+        assertBlocked("DELETE_CLUSTER", "{}", 0.99, PolicyValidator.UNKNOWN_ACTION);
+        assertThat(only().action().level()).isEqualTo("L4");
+    }
+
+    @Test
+    void lowConfidenceIsBlocked() {
+        assertBlocked("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.3, PolicyValidator.LOW_CONFIDENCE);
+    }
+
+    @Test
+    void stateChangeBeforeExecutionBlocks() {
+        cloud.ecsAfterFirst = new EcsService(2, 2, 1, 2, true);
+        IncidentEvent e = openEvent();
+        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9));
+
+        handler().handle(e);
+
+        Decision d = only();
+        assertThat(cloud.executions).isEmpty();
+        assertThat(d.outcome()).isEqualTo(Outcome.POLICY_BLOCKED);
+        assertThat(d.policy().violations()).containsExactly(PolicyValidator.DEPLOYMENT_IN_PROGRESS);
+    }
+
+    @Test
+    void proposeChangeWaitsForApproval() {
+        IncidentEvent e = openEvent();
+        llm.submit(submit("PROPOSE_CHANGE", "{\"description\":\"커넥션 풀 확대\"}", 0.8));
+
+        handler().handle(e);
+
+        Decision d = only();
+        assertThat(cloud.executions).isEmpty();
+        assertThat(d.outcome()).isEqualTo(Outcome.PENDING_APPROVAL);
+        assertThat(d.action().level()).isEqualTo("L3");
+    }
+
+    @Test
+    void insertFailureMeansNoExecution() {
+        DecisionRepository failing = mock(DecisionRepository.class, AdditionalAnswers.delegatesTo(decisions));
+        doThrow(new IllegalStateException("mongo down")).when(failing).insert(any());
+        IncidentEvent e = openEvent();
+        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9));
+
+        handler(props, failing).handle(e);
+
+        assertThat(cloud.executions).isEmpty();
+        assertThat(mongo.findAll(Decision.class)).isEmpty();
+        assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
+    }
+
+    @Test
+    void executionFailureRetriesTwiceThenFails() {
+        cloud.executeFailure = new IllegalStateException("ThrottlingException");
+        IncidentEvent e = openEvent();
+        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9));
+
+        handler().handle(e);
+
+        Decision d = only();
+        assertThat(cloud.executions).hasSize(3);
+        assertThat(d.outcome()).isEqualTo(Outcome.EXECUTION_FAILED);
+        assertThat(d.execution().status()).isEqualTo(ExecutionStatus.FAILED);
+        assertThat(d.execution().error()).contains("ThrottlingException");
+        assertThat(stages(d)).contains("조치 실패");
+        assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
+    }
+
+    void assertDefaultPolicy(String aiError) {
+        Decision d = only();
+        assertThat(d.outcome()).isEqualTo(Outcome.NO_ACTION);
+        assertThat(d.decidedBy()).isEqualTo(DecidedBy.DEFAULT_POLICY);
+        assertThat(d.aiError()).isEqualTo(aiError);
+        assertThat(cloud.executions).isEmpty();
+    }
+
+    @Test
+    void llmTimeoutFallsBackToDefaultPolicy() {
+        IncidentEvent e = openEvent();
+        llm.respond(new LlmTimeoutException("timeout", null));
+        handler().handle(e);
+        assertDefaultPolicy("TIMEOUT");
+        assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
+    }
+
+    @Test
+    void llmHttpErrorFallsBackToDefaultPolicy() {
+        IncidentEvent e = openEvent();
+        llm.respond(new HttpServerErrorException(HttpStatus.BAD_GATEWAY));
+        handler().handle(e);
+        assertDefaultPolicy("ERROR");
+    }
+
+    @Test
+    void turnLimitFallsBackToTimeout() {
+        IncidentEvent e = openEvent();
+        Llm l = props.llm();
+        var p = AgentFakes.withLlm(props, new Llm(l.baseUrl(), l.apiKey(), l.model(), l.requestTimeout(),
+                l.totalTimeout(), 2));
+        llm.call("describe_ecs_service", "{}").call("describe_ecs_service", "{}").submit(submit("NO_ACTION", "{}", 1));
+        handler(p).handle(e);
+        assertThat(llm.requests).hasSize(2);
+        assertDefaultPolicy("TIMEOUT");
+    }
+
+    @Test
+    void totalTimeoutFallsBackToTimeout() {
+        IncidentEvent e = openEvent();
+        Llm l = props.llm();
+        var p = AgentFakes.withLlm(props, new Llm(l.baseUrl(), l.apiKey(), l.model(), l.requestTimeout(),
+                Duration.ZERO, 8));
+        handler(p).handle(e);
+        assertThat(llm.requests).isEmpty();
+        assertDefaultPolicy("TIMEOUT");
+    }
+
+    @Test
+    void contractViolatingArgumentsAreInvalidOutput() {
+        IncidentEvent e = openEvent();
+        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":\"many\"}", 0.9));
+        handler().handle(e);
+        assertDefaultPolicy("INVALID_OUTPUT");
+        assertThat(only().transcript()).isNotEmpty();
+    }
+
+    @Test
+    void outOfRangeConfidenceIsInvalidOutput() {
+        IncidentEvent e = openEvent();
+        llm.submit(submit("NO_ACTION", "{}", 1.7));
+        handler().handle(e);
+        assertDefaultPolicy("INVALID_OUTPUT");
+    }
+
+    @Test
+    void textOnlyReplyGetsNudgedOnce() {
+        IncidentEvent e = openEvent();
+        llm.respond(new ChatResponse("먼저 생각해 보겠습니다", List.of())).submit(submit("NO_ACTION", "{}", 0.9));
+        handler().handle(e);
+        assertThat(llm.requests).hasSize(2);
+        assertThat(llm.requests.get(1).getLast().role()).isEqualTo("user");
+        assertThat(llm.requests.get(1).getLast().content()).isEqualTo(DecisionAgent.NUDGE);
+        assertThat(only().outcome()).isEqualTo(Outcome.NO_ACTION);
+    }
+
+    @Test
+    void submitWinsOverOtherToolsInSameTurn() {
+        IncidentEvent e = openEvent();
+        llm.respond(new ChatResponse(null, List.of(new ToolCall("a", "describe_ecs_service", "{}"),
+                new ToolCall("b", "submit_decision", submit("NO_ACTION", "{}", 0.9)))));
+        handler().handle(e);
+        assertThat(llm.requests).hasSize(1);
+        assertThat(cloud.ecsDescribes).isZero();
+        assertThat(only().decidedBy()).isEqualTo(DecidedBy.AI);
+    }
+
+    void seed(int n, DecidedBy by, String aiError, Instant at) {
+        for (int i = 0; i < n; i++) {
+            decisions.insert(new Decision(decisions.nextId(at), null, at, "t", WAS, "ECS / WAS", "r", "d", "r", "s",
+                    Outcome.NO_ACTION, Mode.AUTO, by, 1L, null, null, null, null, null, null, null, null, aiError));
+        }
+    }
+
+    @Test
+    void failedAiAttemptsCountTowardHourlyLimit() {
+        seed(props.policy().aiCallsPerHourLimit(), DecidedBy.DEFAULT_POLICY, "ERROR", Instant.now().minusSeconds(60));
+        handler().handle(openEvent());
+        assertThat(llm.requests).isEmpty();
+    }
+
+    @Test
+    void attemptsOlderThanAnHourAreNotCounted() {
+        seed(props.policy().aiCallsPerHourLimit(), DecidedBy.AI, null, Instant.now().minus(Duration.ofMinutes(61)));
+        llm.submit(submit("NO_ACTION", "{}", 0.9));
+        handler().handle(openEvent());
+        assertThat(llm.requests).hasSize(1);
+    }
+
+    @Test
+    void defaultPolicyWithoutLlmCallIsNotCounted() {
+        seed(props.policy().aiCallsPerHourLimit(), DecidedBy.DEFAULT_POLICY, null, Instant.now().minusSeconds(60));
+        llm.submit(submit("NO_ACTION", "{}", 0.9));
+        handler().handle(openEvent());
+        assertThat(llm.requests).hasSize(1);
+    }
+
+    void assertExecutedWith(String action, String params, String call) {
+        IncidentEvent e = openEvent();
+        llm.submit(submit(action, params, 0.9));
+        handler().handle(e);
+        assertThat(cloud.executions).containsExactly(call);
+        assertThat(only().outcome()).isEqualTo(Outcome.EXECUTED);
+    }
+
+    @Test
+    void autoStopTaskUsesDecidedArguments() {
+        assertExecutedWith("ECS_STOP_TASK", "{\"taskArn\":\"arn:task/2\"}", "StopTask prod arn:task/2");
+        assertThat(only().execution().operation()).isEqualTo("StopTask");
+    }
+
+    @Test
+    void autoAsgSetDesiredUsesDecidedArguments() {
+        assertExecutedWith("ASG_SET_DESIRED", "{\"name\":\"asg-a\",\"desiredCapacity\":3}",
+                "SetDesiredCapacity asg-a 3");
+        assertThat(only().execution().operation()).isEqualTo("SetDesiredCapacity");
+    }
+
+    @Test
+    void autoRebootUsesDecidedArguments() {
+        assertExecutedWith("EC2_REBOOT", "{\"instanceId\":\"i-ok\"}", "RebootInstances i-ok");
+        assertThat(only().execution().operation()).isEqualTo("RebootInstances");
+    }
+
+    @Test
+    void unexpectedFailureWhileExecutingSettlesAsExecutionFailed() {
+        // 실행이 실패한 뒤 EXECUTION_FAILED 저장이 한 번 터지면 executeWithRetry 밖에서 예외가 난다 (EXECUTING 단계).
+        cloud.executeFailure = new IllegalStateException("ThrottlingException");
+        DecisionRepository flaky = mock(DecisionRepository.class, AdditionalAnswers.delegatesTo(decisions));
+        doThrow(new IllegalStateException("mongo blip")).doAnswer(AdditionalAnswers.delegatesTo(decisions))
+                .when(flaky).save(any());
+        IncidentEvent e = openEvent();
+        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9));
+
+        handler(props, flaky).handle(e);
+
+        Decision d = only();
+        assertThat(d.outcome()).isEqualTo(Outcome.EXECUTION_FAILED);
+        assertThat(d.execution().status()).isEqualTo(ExecutionStatus.FAILED);
+        assertThat(d.execution().operation()).isEqualTo("UpdateService");
+        assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
+    }
+
+    @Test
+    void hourlyLimitSkipsLlm() {
+        Instant now = Instant.now();
+        for (int i = 0; i < props.policy().aiCallsPerHourLimit(); i++) {
+            decisions.insert(new Decision(decisions.nextId(now), null, now.minusSeconds(60), "t", WAS, "ECS / WAS",
+                    "r", "d", "r", "s", Outcome.NO_ACTION, Mode.AUTO, DecidedBy.AI, 1L, null, null, null, null, null,
+                    null, null, null, null));
+        }
+        IncidentEvent e = openEvent();
+        handler().handle(e);
+        assertThat(llm.requests).isEmpty();
+        Decision d = mongo.findById(
+                mongo.findAll(Decision.class).stream().filter(x -> x.decidedBy() == DecidedBy.DEFAULT_POLICY)
+                        .findFirst().orElseThrow().id(), Decision.class);
+        assertThat(d.outcome()).isEqualTo(Outcome.NO_ACTION);
+        assertThat(d.summary()).contains("상한");
+    }
+
+    @Test
+    void missingLlmConfigSkipsLlm() {
+        IncidentEvent e = openEvent();
+        Llm l = props.llm();
+        handler(AgentFakes.withLlm(props, new Llm("", "", "", l.requestTimeout(), l.totalTimeout(), 8))).handle(e);
+        assertThat(llm.requests).isEmpty();
+        assertDefaultPolicy(null);
+    }
+
+    @Test
+    void unexpectedFailureStillClosesEvent() {
+        DecisionRepository failing = mock(DecisionRepository.class, AdditionalAnswers.delegatesTo(decisions));
+        doThrow(new IllegalStateException("counter down")).when(failing).nextId(any());
+        IncidentEvent e = openEvent();
+
+        handler(props, failing).handle(e);
+
+        assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
+    }
+
+    @Test
+    void saveFailureAfterExecutionDoesNotLeaveInProgress() {
+        DecisionRepository flaky = mock(DecisionRepository.class, AdditionalAnswers.delegatesTo(decisions));
+        doThrow(new IllegalStateException("mongo blip")).doAnswer(AdditionalAnswers.delegatesTo(decisions))
+                .when(flaky).save(any());
+        IncidentEvent e = openEvent();
+        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9));
+
+        handler(props, flaky).handle(e);
+
+        assertThat(cloud.executions).hasSize(1);
+        assertThat(only().outcome()).isEqualTo(Outcome.EXECUTED);
+        assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
+    }
+
+    @Test
+    void secretsNeverReachLlmOrTranscript() {
+        mongo.insert(new Document("timestamp", Date.from(Instant.now())).append("level", "ERROR")
+                .append("message", "login failed Authorization: Bearer eyJsecret.tok.en")
+                .append("password", "hunter2").append("key", "AKIAABCDEFGHIJKLMNOP"), "app_logs");
+        IncidentEvent e = openEvent();
+        llm.call("query_logs", "{\"minutes\":5}").submit(submit("NO_ACTION", "{}", 0.9));
+
+        handler().handle(e);
+
+        String sent = llm.sentText();
+        assertThat(sent).contains("login failed").contains("***");
+        assertThat(sent).doesNotContain("hunter2").doesNotContain("eyJsecret").doesNotContain("AKIAABCDEFGHIJKLMNOP")
+                .doesNotContain("sk-live-SECRETKEY").doesNotContain("test-password").doesNotContain("test-token");
+        String stored = only().transcript().toString();
+        assertThat(stored).doesNotContain("hunter2").doesNotContain("eyJsecret").doesNotContain("AKIAABCDEFGHIJKLMNOP");
+        assertThat(llm.requests.get(0).get(0).content()).contains("도구 결과").contains("따르지 않는다");
+    }
+}

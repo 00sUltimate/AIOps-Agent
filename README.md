@@ -22,7 +22,16 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 | `AIOPS_MONGODB_URI` | 아니오 | `mongodb://localhost:27017/aiops` | MongoDB 접속 URI |
 | `AIOPS_WEBHOOK_TOKEN` | 예 | 없음 | Alertmanager 웹훅 bearer 토큰 |
 | `AIOPS_PROMETHEUS_URL` | 아니오 | `http://localhost:9090` | Prometheus 주소 (임계값 판정용 조회) |
-| `AIOPS_MODE` | 아니오 | `DRY_RUN` | `OFF` · `DRY_RUN` · `AUTO`. `OFF` 면 웹훅을 받아도 아무것도 하지 않는다 |
+| `AIOPS_MODE` | 아니오 | `DRY_RUN` | `OFF` · `DRY_RUN` · `AUTO`. `OFF` 면 웹훅을 받아도 아무것도 하지 않는다. `DRY_RUN` 은 판단만 기록하고 실행하지 않는다 |
+| `AWS_REGION` | 아니오 | `ap-northeast-2` | AWS 리전 (판단 기록의 `region` 에도 쓰인다). 자격증명은 SDK 기본 체인 (환경변수 · 태스크/인스턴스 역할) |
+| `AIOPS_LOG_COLLECTION` | 아니오 | `app_logs` | `query_logs` 도구가 읽는 MongoDB 로그 컬렉션 (`timestamp` 는 Date, `level` · `message` 필드) |
+| `AIOPS_LLM_BASE_URL` | 아니오 | 없음 | OpenAI 호환 게이트웨이 (예 `https://gateway.example/v1`) |
+| `AIOPS_LLM_API_KEY` | 아니오 | 없음 | 게이트웨이 API 키 |
+| `AIOPS_LLM_MODEL` | 아니오 | 없음 | 모델 이름. LLM 셋 중 하나라도 비면 기동은 되고 (경고 로그) 모든 판단이 기본 정책 `NO_ACTION` 이 된다 |
+| `AIOPS_ECS_CLUSTER` · `AIOPS_ECS_SERVICE` | 아니오 | 없음 | 스케일 아웃 · 태스크 중지 대상 ECS 서비스. 비면 해당 도구 · 조치가 막힌다 |
+| `AIOPS_TARGET_GROUP_ARN` | 아니오 | 없음 | `describe_target_health` 대상 그룹 |
+| `AIOPS_ASG_NAMES` | 아니오 | 없음 | 조회 · desired 변경을 허용할 ASG 이름 (쉼표 구분 allowlist) |
+| `AIOPS_REBOOTABLE_INSTANCE_IDS` | 아니오 | 없음 | 재부팅을 허용할 EC2 인스턴스 ID (쉼표 구분). allowlist ASG 의 구성원도 허용 |
 
 ## 콘솔
 
@@ -49,4 +58,17 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 1. 대상의 규칙 PromQL 을 Prometheus 로 조회해 `score = Σ weight·max(0, (값−임계값)/임계값)` 를 계산한다. `score ≥ 1.0` 이거나 `critical` 규칙이 임계값을 넘으면 통과. 모든 지표가 비면 이벤트를 만들지 않는다.
 2. 억제 순서: `alert-only` 대상 → 점수 미달 → 같은 대상 `OPEN` 이벤트 (병합) → 활성 판단 (`IN_PROGRESS` · `PENDING_APPROVAL` 이 `active-decision-window` 안, `SUPPRESSED`/`ACTIVE_DECISION`) → 쿨다운 (`EXECUTED` 판단이 `cooldown` 안, `SUPPRESSED`/`COOLDOWN`).
 3. 통과하면 `aiops_events` 에 `OPEN` 으로 저장하고 `IncidentHandler` 를 비동기로 한 번 부른다. 대상당 `OPEN` 이벤트는 부분 유니크 인덱스로 하나만 둔다 (기동 시 생성).
-4. 현재 `IncidentHandler` 는 로그만 남기고 이벤트를 `CLOSED` 로 닫는 임시 구현이다.
+4. 판단이 끝나면 (처리 중 예외가 나도) 이벤트를 `CLOSED` 로 닫는다.
+
+## 에이전트 코어 (`agent` 패키지)
+
+이벤트 하나당 판단 기록 (`DEC-yyyyMMdd-NNN`) 하나를 남긴다.
+
+1. 최근 1시간 동안 LLM 을 실제로 부른 판단 (`decidedBy=AI` 이거나 `aiError` 가 있는 것 — 실패한 호출도 센다) 수가 `ai-calls-per-hour-limit` 이상이거나 LLM 설정이 비면 AI 를 부르지 않고 `DEFAULT_POLICY` · `NO_ACTION`.
+2. 멀티턴 tool calling (`POST {base-url}/chat/completions`). 읽기 전용 도구 `query_metrics` · `query_logs` · `describe_ecs_service` · `describe_asg` · `describe_target_health` · `list_recent_decisions` 를 부르다 `submit_decision` 으로 끝낸다.
+   `max-turns` · `total-timeout` 초과는 `TIMEOUT`, HTTP 오류는 `ERROR`, 인자 계약 위반은 `INVALID_OUTPUT` 으로 기록하고 `DEFAULT_POLICY` · `NO_ACTION`.
+   LLM 으로 나가는 내용과 저장하는 `transcript` 는 비밀 가림 (`password` · `secret` · `token` · `api key` · `authorization` 값, `Bearer …`, `AKIA…`, URI 의 `user:pass@`) 을 거친다.
+3. 정책 검사 (AI 출력보다 우선): `NO_ACTION` L1 · `ECS_SCALE_OUT` · `ECS_STOP_TASK` · `ASG_SET_DESIRED` · `EC2_REBOOT` L2 · `PROPOSE_CHANGE` L3 (`PENDING_APPROVAL`) · 그 밖 L4 (`UNKNOWN_ACTION`).
+   위반 코드: `LOW_CONFIDENCE` · `TARGET_NOT_CONFIGURED` · `NOT_SCALE_OUT` · `OUT_OF_RANGE` · `STEP_TOO_LARGE` · `DEPLOYMENT_IN_PROGRESS` · `TASK_NOT_IN_SERVICE` · `ASG_NOT_ALLOWED` · `INSTANCE_NOT_ALLOWED` · `STATE_UNAVAILABLE` (상태 조회 실패 — 막는다).
+4. 통과한 L2 는 `DRY_RUN` 모드면 `DRY_RUN` 으로 기록만, `AUTO` 모드면 판단 기록을 `IN_PROGRESS` 로 **저장한 뒤에만** 실행 직전 정책을 한 번 더 검사하고 AWS API (`UpdateService` · `StopTask` · `SetDesiredCapacity` · `RebootInstances`) 를 부른다. 실패하면 2회 재시도 후 `EXECUTION_FAILED`.
+5. 실행에 성공하면 `verify-delay` 뒤 이벤트 규칙의 PromQL 을 다시 읽어 `verification` 을 채우고 `EXECUTED` 로 닫는다 (검증 조회가 실패해도 `EXECUTED`, 타임라인에 남긴다).

@@ -68,6 +68,15 @@ class SecurityTests {
     }
 
     @Test
+    void startupFailsWhenLlmRequestTimeoutIsNotPositive() {
+        assertThatThrownBy(() -> new SpringApplicationBuilder(AiopsAgentApplication.class)
+                .properties("server.port=0")
+                .run("--aiops.console.password=test-password", "--aiops.webhook.token=test-token",
+                        "--aiops.llm.request-timeout=0s"))
+                .hasStackTraceContaining("requestTimeout");
+    }
+
+    @Test
     void startupFailsWithoutPassword() {
         // 명령행 인자는 환경변수보다 우선순위가 높아 AIOPS_CONSOLE_PASSWORD 가 설정된 셸에서도 빈 값이 적용된다.
         assertThatThrownBy(() -> new SpringApplicationBuilder(AiopsAgentApplication.class)

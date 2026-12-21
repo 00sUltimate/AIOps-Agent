@@ -3,6 +3,8 @@ package com.ultimate00s.aiops.trigger;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent;
 import com.ultimate00s.aiops.trigger.domain.IncidentHandler;
 import com.ultimate00s.aiops.trigger.domain.MetricsClient;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
@@ -30,6 +32,16 @@ class TriggerFakes {
             }
             Double v = values.get(promql);
             return v == null ? OptionalDouble.empty() : OptionalDouble.of(v);
+        }
+
+        @Override
+        public List<?> instant(String promql) {
+            throw new UnsupportedOperationException("트리거 테스트는 쓰지 않는다");
+        }
+
+        @Override
+        public List<?> range(String promql, Instant start, Instant end, Duration step) {
+            throw new UnsupportedOperationException("트리거 테스트는 쓰지 않는다");
         }
     }
 
