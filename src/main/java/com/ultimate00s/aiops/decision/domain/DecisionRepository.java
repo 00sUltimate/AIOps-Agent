@@ -7,6 +7,10 @@ import java.util.Set;
 
 public interface DecisionRepository {
 
+    /** 새 기록을 넣는다. 같은 ID 가 이미 있으면 예외로 실패한다. */
+    Decision insert(Decision decision);
+
+    /** 이미 있는 기록을 갱신한다 (진행 상태 반영). */
     Decision save(Decision decision);
 
     /** KST 날짜 기준 {@code DEC-yyyyMMdd-NNN} 을 발급한다. 동시 호출에도 겹치지 않는다. */

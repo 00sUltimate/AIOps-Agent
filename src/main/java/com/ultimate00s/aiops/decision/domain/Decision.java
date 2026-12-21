@@ -1,6 +1,7 @@
 package com.ultimate00s.aiops.decision.domain;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.List;
 import java.util.Map;
 import org.springframework.data.annotation.Id;
@@ -31,6 +32,13 @@ public record Decision(
         List<TimelineEntry> timeline,
         List<Message> transcript,
         String aiError) {
+
+    // 조회 · 집계가 의존하는 필드는 저장 전에 막는다.
+    public Decision {
+        Objects.requireNonNull(id, "id");
+        Objects.requireNonNull(decidedAt, "decidedAt");
+        Objects.requireNonNull(outcome, "outcome");
+    }
 
     public enum Mode { OFF, DRY_RUN, AUTO }
 

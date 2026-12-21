@@ -33,6 +33,11 @@ class MongoDecisionRepository implements DecisionRepository {
     }
 
     @Override
+    public Decision insert(Decision decision) {
+        return mongo.insert(decision);
+    }
+
+    @Override
     public Decision save(Decision decision) {
         return mongo.save(decision);
     }

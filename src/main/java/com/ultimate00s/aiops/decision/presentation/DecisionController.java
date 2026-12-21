@@ -28,7 +28,8 @@ class DecisionController {
             @RequestParam(required = false) String resource,
             @RequestParam(required = false) String event,
             @RequestParam(required = false) String q,
-            @RequestParam(defaultValue = "1") @Min(1) int page,
+            // 상한이 없으면 skip 계산이 int 로 잘려 엉뚱한 페이지가 200 으로 나간다.
+            @RequestParam(defaultValue = "1") @Min(1) @Max(100000) int page,
             @RequestParam(defaultValue = "8") @Min(1) @Max(100) int size) {
         return service.list(hours, outcome, resource, event, q, page, size);
     }

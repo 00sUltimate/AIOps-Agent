@@ -65,7 +65,7 @@ class DecisionApiTests {
     }
 
     Decision save(String id, Instant at, String event, String resource, String title, Outcome outcome) {
-        return repository.save(new Decision(id, null, at, event, "ecs:was-api", resource, "ap-northeast-2", title,
+        return repository.insert(new Decision(id, null, at, event, "ecs:was-api", resource, "ap-northeast-2", title,
                 "근거 " + title, "요약", outcome, Mode.AUTO, DecidedBy.AI, 1000L, null, null, null, null, null,
                 null, null, null, null));
     }
@@ -120,18 +120,25 @@ class DecisionApiTests {
         save("DEC-2", now, "e2", "r2", "b", Outcome.DRY_RUN);
         save("DEC-3", now, "e1", "r1", "c", Outcome.IN_PROGRESS);
         save("DEC-4", now, "e1", "r1", "d", Outcome.POLICY_BLOCKED);
+        save("DEC-5", now, "e1", "r1", "e", Outcome.NO_ACTION);
+        save("DEC-6", now, "e1", "r1", "f", Outcome.NO_ACTION);
+        save("DEC-7", now, "e1", "r1", "g", Outcome.PENDING_APPROVAL);
+        save("DEC-8", now, "e1", "r1", "h", Outcome.PENDING_APPROVAL);
+        save("DEC-9", now, "e1", "r1", "i", Outcome.PENDING_APPROVAL);
         save("DEC-OLD", now.minus(48, ChronoUnit.HOURS), "old", "rold", "x", Outcome.EXECUTION_FAILED);
 
         call(URL + "?outcome=EXECUTED&resource=r1&q=a")
                 .andExpect(jsonPath("$.total").value(1))
-                .andExpect(jsonPath("$.summary.total").value(4))
+                .andExpect(jsonPath("$.summary.total").value(9))
                 .andExpect(jsonPath("$.summary.executed").value(1))
                 .andExpect(jsonPath("$.summary.policyBlocked").value(1))
                 .andExpect(jsonPath("$.summary.executionFailed").value(0))
+                .andExpect(jsonPath("$.summary.noAction").value(2))
+                .andExpect(jsonPath("$.summary.pendingApproval").value(3))
                 .andExpect(jsonPath("$.summary.other").value(2))
                 .andExpect(jsonPath("$.facets.resources", org.hamcrest.Matchers.contains("r1", "r2")))
                 .andExpect(jsonPath("$.facets.events", org.hamcrest.Matchers.contains("e1", "e2")));
-        call(URL + "?hours=72").andExpect(jsonPath("$.summary.total").value(5))
+        call(URL + "?hours=72").andExpect(jsonPath("$.summary.total").value(10))
                 .andExpect(jsonPath("$.summary.executionFailed").value(1));
     }
 
@@ -148,7 +155,7 @@ class DecisionApiTests {
     @Test
     void invalidParametersAre400() throws Exception {
         for (String bad : List.of("hours=0", "hours=721", "hours=abc", "size=0", "size=101", "page=0",
-                "outcome=BOGUS", "outcome=needs_check")) {
+                "page=100001", "page=1073741825", "outcome=BOGUS", "outcome=needs_check")) {
             call(URL + "?" + bad).andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("ERR_VALIDATION"));
         }
@@ -182,5 +189,50 @@ class DecisionApiTests {
         assertThat(repository.nextId(Instant.parse("2026-12-21T14:59:59Z"))).isEqualTo("DEC-20261221-001");
         assertThat(repository.nextId(Instant.parse("2026-12-21T15:00:00Z"))).isEqualTo("DEC-20261222-001");
         assertThat(repository.nextId(Instant.parse("2026-12-21T00:00:00Z"))).isEqualTo("DEC-20261221-002");
+    }
+
+    @Test
+    void decisionRequiresIdDecidedAtAndOutcome() {
+        org.junit.jupiter.api.Assertions.assertThrows(NullPointerException.class,
+                () -> save("DEC-N", now, "e", "r", "t", null));
+        org.junit.jupiter.api.Assertions.assertThrows(NullPointerException.class,
+                () -> save(null, now, "e", "r", "t", Outcome.EXECUTED));
+        org.junit.jupiter.api.Assertions.assertThrows(NullPointerException.class,
+                () -> save("DEC-N", null, "e", "r", "t", Outcome.EXECUTED));
+    }
+
+    @Test
+    void insertRejectsDuplicateIdAndKeepsExisting() {
+        save("DEC-DUP", now, "e", "r", "원본", Outcome.EXECUTED);
+        org.junit.jupiter.api.Assertions.assertThrows(org.springframework.dao.DuplicateKeyException.class,
+                () -> save("DEC-DUP", now, "e", "r", "덮어쓰기", Outcome.NO_ACTION));
+        assertThat(repository.findById("DEC-DUP")).get().extracting(Decision::decisionTitle).isEqualTo("원본");
+    }
+
+    @Test
+    void detailRoundTripsNestedObjects() throws Exception {
+        Instant at = Instant.parse("2026-12-21T05:32:08Z");
+        repository.insert(new Decision("DEC-NEST", "evt-1", at, "e", "ecs:was-api", "r", "ap-northeast-2", "t", "근거",
+                "요약", Outcome.EXECUTED, Mode.AUTO, DecidedBy.AI, 14800L,
+                new Decision.Evidence("cloudwatch", List.of(new Decision.Metric("CPU", "89%", "임계 80%", true)), "메모"),
+                List.of(new Decision.Option("태스크 추가", "2개", true)),
+                new Decision.Action("ecs.scale", java.util.Map.of("count", 2, "service", "was-api"), "L2", 0.85),
+                new Decision.Policy(true, List.of()),
+                new Decision.Execution("ecs:was-api", "UpdateService", Decision.ExecutionStatus.SUCCESS, null),
+                List.of(new Decision.Verification("CPU", "89%", "55%", true)),
+                List.of(new Decision.TimelineEntry(at, "DETECTED", "감지")),
+                List.of(new Decision.Message("tool", null, "get_metrics", "{\"a\":1}")), null));
+        call(URL + "/DEC-NEST")
+                .andExpect(jsonPath("$.evidence.metrics[0].value").value("89%"))
+                .andExpect(jsonPath("$.evidence.metrics[0].breached").value(true))
+                .andExpect(jsonPath("$.options[0].selected").value(true))
+                .andExpect(jsonPath("$.action.params.count").value(2))
+                .andExpect(jsonPath("$.action.params.service").value("was-api"))
+                .andExpect(jsonPath("$.action.level").value("L2"))
+                .andExpect(jsonPath("$.execution.status").value("SUCCESS"))
+                .andExpect(jsonPath("$.verification[0].after").value("55%"))
+                .andExpect(jsonPath("$.timeline[0].at").value("2026-12-21T05:32:08Z"))
+                .andExpect(jsonPath("$.transcript[0].toolName").value("get_metrics"))
+                .andExpect(jsonPath("$.transcript[0].toolArguments").value("{\"a\":1}"));
     }
 }
