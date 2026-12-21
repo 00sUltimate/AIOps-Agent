@@ -1,0 +1,28 @@
+package com.ultimate00s.aiops.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.ultimate00s.aiops.config.AiopsProperties.Asg;
+import com.ultimate00s.aiops.config.AiopsProperties.Aws;
+import com.ultimate00s.aiops.config.AiopsProperties.Ecs;
+import java.util.Arrays;
+import org.junit.jupiter.api.Test;
+
+class AiopsPropertiesTests {
+
+    @Test
+    void blankListItemsAreDropped() {
+        // AIOPS_ASG_NAMES="," · "a, ,b" 처럼 빈 항목이 섞여 바인딩되는 경우
+        Asg asg = new Asg(Arrays.asList("", " asg-a ", "  "), 1);
+        Aws aws = new Aws(new Ecs("", "", 1, 6, 2), "", asg, Arrays.asList("", "i-1"));
+        assertThat(asg.names()).containsExactly("asg-a");
+        assertThat(aws.rebootableInstanceIds()).containsExactly("i-1");
+        assertThat(new Asg(null, 1).names()).isEmpty();
+    }
+
+    @Test
+    void secretsAreMaskedInToString() {
+        assertThat(new AiopsProperties.Webhook("tok-123").toString()).doesNotContain("tok-123");
+        assertThat(new ConsoleProperties("admin", "pw-123").toString()).doesNotContain("pw-123").contains("admin");
+    }
+}

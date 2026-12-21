@@ -22,8 +22,11 @@ public interface DecisionRepository {
     /** 같은 대상의 EXECUTED 판단이 since 이후에 있는가 (쿨다운 판정용). */
     boolean existsExecutedSince(String target, Instant since);
 
-    /** since 이후 판단 중 decidedBy 가 같은 것의 수 (AI 호출 시간당 상한용). */
-    long countDecidedBySince(Decision.DecidedBy decidedBy, Instant since);
+    /**
+     * since 이후 LLM 을 실제로 부른 판단의 수 (AI 호출 시간당 상한용) — decidedBy=AI 이거나 aiError 가 있는 것.
+     * LLM 을 부르지 않은 기본 정책 (설정 없음 · 상한 도달) 은 aiError 가 없어 세지 않는다.
+     */
+    long countAiAttemptsSince(Instant since);
 
     Optional<Decision> findById(String id);
 

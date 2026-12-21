@@ -137,6 +137,14 @@ class AgentToolsTests {
     }
 
     @Test
+    void secretCrossingCutPointIsMaskedBeforeCut() {
+        // 비밀 값이 4,000자 경계를 넘어 잘리는 경우 — 자른 뒤 가리면 닫는 따옴표가 없어 남았다.
+        mongo.insert(new Document("timestamp", Date.from(Instant.now())).append("message", "m".repeat(3900))
+                .append("password", "S3CRET".repeat(100)), "app_logs");
+        assertThat(tools.execute("query_logs", "{\"minutes\":5}")).doesNotContain("S3CRET").contains("***");
+    }
+
+    @Test
     void toolFailureBecomesErrorResultAndLongResultIsCut() {
         cloud.readFailure = new IllegalStateException("AWS down");
         assertThat(tools.execute("describe_ecs_service", "{}")).contains("error").contains("AWS down");

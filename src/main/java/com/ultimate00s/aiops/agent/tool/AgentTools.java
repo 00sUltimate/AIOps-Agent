@@ -2,6 +2,7 @@ package com.ultimate00s.aiops.agent.tool;
 
 import static org.springframework.data.mongodb.core.query.Criteria.where;
 
+import com.ultimate00s.aiops.agent.Redactor;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway;
 import com.ultimate00s.aiops.agent.llm.ToolSpec;
 import com.ultimate00s.aiops.config.AiopsProperties;
@@ -32,7 +33,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 모델이 부를 수 있는 읽기 전용 도구 (L1) 와 그 실행. 인자는 모델 출력이라 모두 검증한다.
- * 결과는 JSON 문자열이며 {@value #RESULT_MAX} 자에서 자른다. 오류는 삼키지 않고 로그를 남긴 뒤 {"error": ...} 로 돌려준다.
+ * 결과는 JSON 문자열이며 비밀 가림을 거친 뒤 {@value #RESULT_MAX} 자에서 자른다. 오류는 삼키지 않고 로그를 남긴 뒤 {"error": ...} 로 돌려준다.
  */
 @Component
 public class AgentTools {
@@ -81,7 +82,7 @@ public class AgentTools {
             if (!args.isObject()) {
                 throw new BadInput("인자는 JSON 객체여야 합니다");
             }
-            String result = switch (name) {
+            String raw = switch (name) {
                 case "query_metrics" -> queryMetrics(args);
                 case "query_logs" -> queryLogs(args);
                 case "describe_ecs_service" -> describeEcsService();
@@ -90,6 +91,8 @@ public class AgentTools {
                 case "list_recent_decisions" -> listRecentDecisions(args);
                 default -> throw new BadInput("알 수 없는 도구: " + name);
             };
+            // 자르기 전에 가린다 — 잘려 닫는 따옴표를 잃은 값도 키 패턴이 잡도록.
+            String result = Redactor.redact(raw);
             return result.length() <= RESULT_MAX ? result : result.substring(0, RESULT_MAX);
         } catch (BadInput e) {
             log.info("도구 입력 거부: tool={}, reason={}", name, e.getMessage());

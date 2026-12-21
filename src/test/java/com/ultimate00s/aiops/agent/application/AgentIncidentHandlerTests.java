@@ -416,6 +416,82 @@ class AgentIncidentHandlerTests {
         assertThat(only().decidedBy()).isEqualTo(DecidedBy.AI);
     }
 
+    void seed(int n, DecidedBy by, String aiError, Instant at) {
+        for (int i = 0; i < n; i++) {
+            decisions.insert(new Decision(decisions.nextId(at), null, at, "t", WAS, "ECS / WAS", "r", "d", "r", "s",
+                    Outcome.NO_ACTION, Mode.AUTO, by, 1L, null, null, null, null, null, null, null, null, aiError));
+        }
+    }
+
+    @Test
+    void failedAiAttemptsCountTowardHourlyLimit() {
+        seed(props.policy().aiCallsPerHourLimit(), DecidedBy.DEFAULT_POLICY, "ERROR", Instant.now().minusSeconds(60));
+        handler().handle(openEvent());
+        assertThat(llm.requests).isEmpty();
+    }
+
+    @Test
+    void attemptsOlderThanAnHourAreNotCounted() {
+        seed(props.policy().aiCallsPerHourLimit(), DecidedBy.AI, null, Instant.now().minus(Duration.ofMinutes(61)));
+        llm.submit(submit("NO_ACTION", "{}", 0.9));
+        handler().handle(openEvent());
+        assertThat(llm.requests).hasSize(1);
+    }
+
+    @Test
+    void defaultPolicyWithoutLlmCallIsNotCounted() {
+        seed(props.policy().aiCallsPerHourLimit(), DecidedBy.DEFAULT_POLICY, null, Instant.now().minusSeconds(60));
+        llm.submit(submit("NO_ACTION", "{}", 0.9));
+        handler().handle(openEvent());
+        assertThat(llm.requests).hasSize(1);
+    }
+
+    void assertExecutedWith(String action, String params, String call) {
+        IncidentEvent e = openEvent();
+        llm.submit(submit(action, params, 0.9));
+        handler().handle(e);
+        assertThat(cloud.executions).containsExactly(call);
+        assertThat(only().outcome()).isEqualTo(Outcome.EXECUTED);
+    }
+
+    @Test
+    void autoStopTaskUsesDecidedArguments() {
+        assertExecutedWith("ECS_STOP_TASK", "{\"taskArn\":\"arn:task/2\"}", "StopTask prod arn:task/2");
+        assertThat(only().execution().operation()).isEqualTo("StopTask");
+    }
+
+    @Test
+    void autoAsgSetDesiredUsesDecidedArguments() {
+        assertExecutedWith("ASG_SET_DESIRED", "{\"name\":\"asg-a\",\"desiredCapacity\":3}",
+                "SetDesiredCapacity asg-a 3");
+        assertThat(only().execution().operation()).isEqualTo("SetDesiredCapacity");
+    }
+
+    @Test
+    void autoRebootUsesDecidedArguments() {
+        assertExecutedWith("EC2_REBOOT", "{\"instanceId\":\"i-ok\"}", "RebootInstances i-ok");
+        assertThat(only().execution().operation()).isEqualTo("RebootInstances");
+    }
+
+    @Test
+    void unexpectedFailureWhileExecutingSettlesAsExecutionFailed() {
+        // 실행이 실패한 뒤 EXECUTION_FAILED 저장이 한 번 터지면 executeWithRetry 밖에서 예외가 난다 (EXECUTING 단계).
+        cloud.executeFailure = new IllegalStateException("ThrottlingException");
+        DecisionRepository flaky = mock(DecisionRepository.class, AdditionalAnswers.delegatesTo(decisions));
+        doThrow(new IllegalStateException("mongo blip")).doAnswer(AdditionalAnswers.delegatesTo(decisions))
+                .when(flaky).save(any());
+        IncidentEvent e = openEvent();
+        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9));
+
+        handler(props, flaky).handle(e);
+
+        Decision d = only();
+        assertThat(d.outcome()).isEqualTo(Outcome.EXECUTION_FAILED);
+        assertThat(d.execution().status()).isEqualTo(ExecutionStatus.FAILED);
+        assertThat(d.execution().operation()).isEqualTo("UpdateService");
+        assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
+    }
+
     @Test
     void hourlyLimitSkipsLlm() {
         Instant now = Instant.now();

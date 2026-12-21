@@ -1,5 +1,6 @@
 package com.ultimate00s.aiops.agent.application;
 
+import com.ultimate00s.aiops.agent.Redactor;
 import com.ultimate00s.aiops.agent.application.DecisionAgent.Run;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway;
 import com.ultimate00s.aiops.agent.policy.ActionType;
@@ -283,7 +284,8 @@ class AgentIncidentHandler implements IncidentHandler {
             return "LLM 설정이 비어 있어 AI 판단을 사용하지 않음";
         }
         int limit = props.policy().aiCallsPerHourLimit();
-        long used = decisions.countDecidedBySince(DecidedBy.AI, clock.instant().minus(AI_LIMIT_WINDOW));
+        // shortcut: 동시 사건은 기록 저장 전이라 상한을 조금 넘길 수 있다, 엄격한 상한이 필요하면 호출 전에 카운터를 원자적으로 올린다
+        long used = decisions.countAiAttemptsSince(clock.instant().minus(AI_LIMIT_WINDOW));
         return used >= limit ? "시간당 AI 판단 상한 (" + limit + "회) 도달" : null;
     }
 

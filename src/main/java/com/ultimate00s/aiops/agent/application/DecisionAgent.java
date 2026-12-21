@@ -1,5 +1,6 @@
 package com.ultimate00s.aiops.agent.application;
 
+import com.ultimate00s.aiops.agent.Redactor;
 import com.ultimate00s.aiops.agent.llm.ChatMessage;
 import com.ultimate00s.aiops.agent.llm.ChatResponse;
 import com.ultimate00s.aiops.agent.llm.LlmClient;

@@ -8,4 +8,10 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties("aiops.console")
 public record ConsoleProperties(@NotBlank String username, @NotBlank String password) {
+
+    // 기본 toString 은 비밀번호를 그대로 찍는다.
+    @Override
+    public String toString() {
+        return "ConsoleProperties[username=%s, password=***]".formatted(username);
+    }
 }

@@ -13,6 +13,7 @@ import jakarta.validation.constraints.PositiveOrZero;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import org.hibernate.validator.constraints.time.DurationMin;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.StringUtils;
 import org.springframework.validation.annotation.Validated;
@@ -32,6 +33,12 @@ public record AiopsProperties(
 
     // 토큰은 기본값이 없다 — 비어 있으면 기동이 실패한다.
     public record Webhook(@NotBlank String token) {
+
+        // 기본 toString 은 토큰을 그대로 찍는다.
+        @Override
+        public String toString() {
+            return "Webhook[token=***]";
+        }
     }
 
     public record Prometheus(@NotBlank String baseUrl) {
@@ -41,8 +48,10 @@ public record AiopsProperties(
     }
 
     // base-url · api-key · model 은 비어 있어도 기동한다 — 그때는 모든 판단이 기본 정책으로 기록된다.
-    public record Llm(String baseUrl, String apiKey, String model, @NotNull Duration requestTimeout,
-            @NotNull Duration totalTimeout, @Positive int maxTurns) {
+    // 타임아웃 0 은 read timeout 무제한이 되므로 양수만 받는다.
+    public record Llm(String baseUrl, String apiKey, String model,
+            @NotNull @DurationMin(nanos = 1) Duration requestTimeout,
+            @NotNull @DurationMin(nanos = 1) Duration totalTimeout, @Positive int maxTurns) {
 
         public boolean configured() {
             return StringUtils.hasText(baseUrl) && StringUtils.hasText(apiKey) && StringUtils.hasText(model);
@@ -60,7 +69,7 @@ public record AiopsProperties(
             List<String> rebootableInstanceIds) {
 
         public Aws {
-            rebootableInstanceIds = rebootableInstanceIds == null ? List.of() : List.copyOf(rebootableInstanceIds);
+            rebootableInstanceIds = nonBlank(rebootableInstanceIds);
         }
     }
 
@@ -75,8 +84,13 @@ public record AiopsProperties(
     public record Asg(List<String> names, @Positive int maxStep) {
 
         public Asg {
-            names = names == null ? List.of() : List.copyOf(names);
+            names = nonBlank(names);
         }
+    }
+
+    // 쉼표 목록의 빈 항목 (예 "a,,b" · ",") 은 버린다.
+    static List<String> nonBlank(List<String> values) {
+        return values == null ? List.of() : values.stream().filter(StringUtils::hasText).map(String::trim).toList();
     }
 
     public record Policy(

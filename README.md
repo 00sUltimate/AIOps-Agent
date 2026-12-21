@@ -64,7 +64,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 
 이벤트 하나당 판단 기록 (`DEC-yyyyMMdd-NNN`) 하나를 남긴다.
 
-1. 최근 1시간 `decidedBy=AI` 판단 수가 `ai-calls-per-hour-limit` 이상이거나 LLM 설정이 비면 AI 를 부르지 않고 `DEFAULT_POLICY` · `NO_ACTION`.
+1. 최근 1시간 동안 LLM 을 실제로 부른 판단 (`decidedBy=AI` 이거나 `aiError` 가 있는 것 — 실패한 호출도 센다) 수가 `ai-calls-per-hour-limit` 이상이거나 LLM 설정이 비면 AI 를 부르지 않고 `DEFAULT_POLICY` · `NO_ACTION`.
 2. 멀티턴 tool calling (`POST {base-url}/chat/completions`). 읽기 전용 도구 `query_metrics` · `query_logs` · `describe_ecs_service` · `describe_asg` · `describe_target_health` · `list_recent_decisions` 를 부르다 `submit_decision` 으로 끝낸다.
    `max-turns` · `total-timeout` 초과는 `TIMEOUT`, HTTP 오류는 `ERROR`, 인자 계약 위반은 `INVALID_OUTPUT` 으로 기록하고 `DEFAULT_POLICY` · `NO_ACTION`.
    LLM 으로 나가는 내용과 저장하는 `transcript` 는 비밀 가림 (`password` · `secret` · `token` · `api key` · `authorization` 값, `Bearer …`, `AKIA…`, URI 의 `user:pass@`) 을 거친다.

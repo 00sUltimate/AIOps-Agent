@@ -123,7 +123,7 @@ public final class AgentFakes {
 
         @Override
         public void stopTask(String cluster, String taskArn, String reason) {
-            execute("StopTask " + taskArn);
+            execute("StopTask " + cluster + " " + taskArn);
         }
 
         @Override
