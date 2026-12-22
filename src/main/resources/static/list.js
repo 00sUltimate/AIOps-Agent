@@ -1,4 +1,4 @@
-import { h, kst, outcomeTag, durationText, fetchJson, now, every, staleNotice, keepFocus, REFRESH_MS } from "./console.js";
+import { h, kst, outcomeTag, durationText, fetchJson, now, every, staleNotice, keepFocus, REFRESH_MS, ruleRow, setMode } from "./console.js";
 
 const SIZE = 8;
 const $ = (id) => document.getElementById(id);
@@ -202,5 +202,56 @@ $("q").oninput = (e) => {
   timer = setTimeout(() => go({ q: e.target.value.trim() }, true), 300);
 };
 window.onpopstate = () => load();
-every(REFRESH_MS, () => load(true));
+// --- 현재 상태 요약: 목록과 따로 불러오고, 실패해도 목록을 막지 않는다 (경고는 이 영역 안에만) ---
+let stBusy = false;
+let stLoaded = false;
+
+function targetCard(t) {
+  const c = h("article", t.stale ? "st-card stale" : "st-card");
+  const head = h("div", "st-card-h");
+  const name = h("div", "st-name");
+  name.append(h("span", "st-target", t.target), h("span", "t-sub", t.resource));
+  head.append(name);
+  if (t.stale) head.append(h("span", "tag sm warning", "지표 조회 실패"));
+  if (t.alertOnly) head.append(h("span", "tag sm neutral", "알림만 받음"));
+  c.append(head);
+  if (t.rules.length) c.append(...t.rules.map(ruleRow));
+  else c.append(h("p", "none", t.alertOnly ? "알림만 받는 대상입니다. 규칙 검사 · 판단을 하지 않습니다." : "규칙이 없습니다"));
+  return c;
+}
+
+async function loadStatus() {
+  if (stBusy) return;
+  stBusy = true;
+  let s;
+  try {
+    s = await fetchJson("/api/v1/aiops/status", undefined, false);
+  } catch (e) {
+    if (stLoaded) {
+      if (!$("st-warn").firstChild) $("st-warn").replaceChildren(h("div", "notice warning", "현재 상태를 새로 받지 못했습니다. 마지막으로 받은 값을 표시하고 있습니다.", { role: "alert" }));
+    } else {
+      setMode(null, true);
+      const box = h("div", "notice warning", null, { role: "alert" });
+      const retry = h("button", "btn sm", "다시 시도", { type: "button" });
+      retry.onclick = () => loadStatus();
+      box.append(h("span", null, `현재 상태를 받지 못했습니다. (${e.message})`), retry);
+      keepFocus($("st-body").parentElement, () => $("st-body").replaceChildren(box));
+    }
+    return;
+  } finally {
+    stBusy = false;
+  }
+  stLoaded = true;
+  setMode(s.mode);
+  $("st-warn").replaceChildren();
+  $("st-at").textContent = `기준 ${kst(s.checkedAt).time} KST`;
+  const sec = $("st-body").parentElement;
+  const inside = sec.contains(document.activeElement);
+  keepFocus(sec, () => $("st-body").replaceChildren(...(s.targets.length ? s.targets.map(targetCard) : [h("p", "none", "설정된 대상이 없습니다")])));
+  // 누른 "다시 시도" 가 사라지면 영역 제목으로 포커스를 옮긴다
+  if (inside && !sec.contains(document.activeElement)) $("st-h").focus();
+}
+
+every(REFRESH_MS, () => { load(true); loadStatus(); });
+loadStatus();
 load();
