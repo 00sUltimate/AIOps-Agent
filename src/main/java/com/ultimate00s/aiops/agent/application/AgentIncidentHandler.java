@@ -174,15 +174,21 @@ class AgentIncidentHandler implements IncidentHandler {
         return props.policy().targets().get(event.target()).asg();
     }
 
-    /** 자기 ASG 가 정해진 대상은 허용 목록 안이라도 다른 대상의 ASG 를 조정하지 못한다. 나머지는 정책 검사가 판정한다. */
+    /** 허용 목록 안이라도 다른 대상의 ASG 는 조정하지 못하고, 자기 ASG 가 정해진 대상은 그것만 조정한다. 나머지는 정책 검사가 판정한다. */
     private Verdict check(IncidentEvent event, SubmittedDecision s) {
-        String asg = targetAsg(event);
-        if (asg == null || s.actionType().orElse(null) != ActionType.ASG_SET_DESIRED
-                || asg.equals(s.stringParam("name"))) {
+        if (s.actionType().orElse(null) != ActionType.ASG_SET_DESIRED) {
             return policy.check(s);
         }
-        return new Verdict(ActionType.ASG_SET_DESIRED.level(), List.of(
-                asg.isEmpty() ? PolicyValidator.TARGET_NOT_CONFIGURED : PolicyValidator.ASG_NOT_ALLOWED));
+        String asg = targetAsg(event);
+        String name = s.stringParam("name");
+        String violation = null;
+        if ("".equals(asg)) {
+            violation = PolicyValidator.TARGET_NOT_CONFIGURED;
+        } else if (asg == null ? props.policy().asgOwnedByOther(event.target(), name) : !asg.equals(name)) {
+            violation = PolicyValidator.ASG_NOT_ALLOWED;
+        }
+        return violation == null ? policy.check(s)
+                : new Verdict(ActionType.ASG_SET_DESIRED.level(), List.of(violation));
     }
 
     private void execute(IncidentEvent event, Draft d, Progress p, SubmittedDecision s, ActionType type) {

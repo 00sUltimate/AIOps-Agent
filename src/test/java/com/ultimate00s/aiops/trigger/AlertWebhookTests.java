@@ -173,7 +173,7 @@ class AlertWebhookTests {
 
     @Test
     void alertOnlyTargetMakesNoEvent() throws Exception {
-        metrics.values.put(promql("redis:main", "mem_high"), 0.95); // alert-only 가 아니면 통과할 값
+        metrics.values.put(promql("redis:main", "cpu_high"), 0.95); // alert-only 가 아니면 통과할 값
         fire("redis:main").andExpect(status().isAccepted());
         assertThat(events()).isEmpty();
         assertThat(handler.handled).isEmpty();

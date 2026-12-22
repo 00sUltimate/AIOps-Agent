@@ -61,7 +61,7 @@ aiops:
         resource: "Redis / Sentinel"
         asg: ${AIOPS_REDIS_ASG_NAME:}
         rules:
-          mem_high:    { title: "Redis 메모리 포화", promql: "max(redis_memory_used_bytes / (redis_memory_max_bytes > 0))", threshold: 0.8, weight: 1.0, severity: critical, unit: percent }
+          cpu_high:    { title: "Redis 호스트 CPU 임계치 초과", promql: "max(1 - avg by (instance) (rate(node_cpu_seconds_total{role=\"redis\", mode=\"idle\"}[2m])))", threshold: 0.75, weight: 1.0, severity: critical, unit: percent }
       "[mongodb:main]":
         resource: "MongoDB"
         asg: ${AIOPS_MONGODB_ASG_NAME:}

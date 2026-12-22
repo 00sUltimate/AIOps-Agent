@@ -154,7 +154,8 @@ class DecisionAgent {
                         Display.format(r.unit(), r.value()), Display.format(r.unit(), r.threshold()),
                         r.severity(), r.breached() ? ", 초과" : ""))
                 .collect(Collectors.joining("\n"));
-        List<String> names = props.aws().asg().names();
+        List<String> names = props.aws().asg().names().stream()
+                .filter(n -> !props.policy().asgOwnedByOther(event.target(), n)).toList();
         String asg = props.policy().targets().get(event.target()).asg();
         String allowed;
         if (asg == null) {

@@ -40,7 +40,7 @@ import org.testcontainers.mongodb.MongoDBContainer;
 @Testcontainers
 @SpringBootTest(properties = {"aiops.console.password=test-password", "aiops.webhook.token=test-token",
         "aiops.mode=DRY_RUN", "aiops.llm.base-url=http://127.0.0.1:9/v1", "aiops.llm.api-key=k", "aiops.llm.model=m",
-        "AIOPS_ASG_NAMES=asg-pg,asg-redis,asg-mongo", "AIOPS_POSTGRES_ASG_NAME=asg-pg",
+        "AIOPS_ASG_NAMES=asg-pg,asg-redis,asg-mongo,asg-free", "AIOPS_POSTGRES_ASG_NAME=asg-pg",
         "AIOPS_REDIS_ASG_NAME=asg-redis", "AIOPS_MONGODB_ASG_NAME=asg-mongo"})
 class DataTierScalingTests {
 
@@ -120,7 +120,7 @@ class DataTierScalingTests {
 
     @ParameterizedTest
     @CsvSource({"postgres:main, conn_high, 0.85, asg-pg", "postgres:main, cpu_high, 0.80, asg-pg",
-            "redis:main, mem_high, 0.85, asg-redis", "mongodb:main, cpu_high, 0.80, asg-mongo"})
+            "redis:main, cpu_high, 0.80, asg-redis", "mongodb:main, cpu_high, 0.80, asg-mongo"})
     void alertRecordsSecondNodeProposalInDryRun(String target, String rule, double value, String asg)
             throws Exception {
         propose(asg, 1);
@@ -136,11 +136,19 @@ class DataTierScalingTests {
         assertThat(d.execution().status()).isEqualTo(ExecutionStatus.SKIPPED);
         assertThat(cloud.executions).isEmpty();
         assertThat(llm.sentText()).contains("허용 ASG: " + asg + " (");
+        assertThat(props.aws().asg().names()).filteredOn(n -> !n.equals(asg)).hasSize(3)
+                .allSatisfy(n -> assertThat(llm.sentText()).doesNotContain(n));
     }
 
     @ParameterizedTest
-    @CsvSource({"postgres:main, conn_high, asg-evil", "redis:main, mem_high, asg-evil",
-            "mongodb:main, cpu_high, asg-evil", "redis:main, mem_high, asg-pg"}) // 마지막은 다른 계층의 ASG
+    @CsvSource({"postgres:main, conn_high, asg-evil", "redis:main, cpu_high, asg-evil",
+            "mongodb:main, cpu_high, asg-evil",
+            // 아래는 모두 허용 목록에 있지만 다른 대상이 가진 ASG 다.
+            "postgres:main, conn_high, asg-redis", "postgres:main, conn_high, asg-mongo",
+            "redis:main, cpu_high, asg-pg", "redis:main, cpu_high, asg-mongo",
+            "mongodb:main, cpu_high, asg-pg", "mongodb:main, cpu_high, asg-redis",
+            "ecs:was-api, error_5xx, asg-pg", "ecs:was-api, error_5xx, asg-redis",
+            "ecs:was-api, error_5xx, asg-mongo"})
     void otherAsgIsRejected(String target, String rule, String asg) throws Exception {
         propose(asg, 1);
         fire(target, rule, 0.95);
@@ -151,9 +159,48 @@ class DataTierScalingTests {
         assertThat(cloud.executions).isEmpty();
     }
 
+    // 이름이 없거나 문자열이 아닌 제안은 ASG 주인 검사에 닿기 전에 인자 검증에서 끝난다.
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "ecs:was-api|error_5xx|{\"desiredCapacity\":1}", "ecs:was-api|error_5xx|{\"name\":null,\"desiredCapacity\":1}",
+            "ecs:was-api|error_5xx|{\"name\":7,\"desiredCapacity\":1}",
+            "redis:main|cpu_high|{\"desiredCapacity\":1}", "redis:main|cpu_high|{\"name\":null,\"desiredCapacity\":1}",
+            "redis:main|cpu_high|{\"name\":7,\"desiredCapacity\":1}"})
+    void asgProposalWithoutStringNameIsInvalidOutput(String target, String rule, String params) throws Exception {
+        llm.submit("""
+                {"diagnosis":"DB_BOTTLENECK","action":"ASG_SET_DESIRED","params":%s,"decisionTitle":"t",
+                 "reasonSummary":"r","summary":"s","confidence":0.9}
+                """.formatted(params));
+        fire(target, rule, 0.95);
+
+        Decision d = onlyDecision();
+        assertThat(d.aiError()).isEqualTo("INVALID_OUTPUT");
+        assertThat(d.outcome()).isEqualTo(Outcome.NO_ACTION);
+        assertThat(d.action()).isNull();
+        assertThat(d.timeline()).anySatisfy(t -> assertThat(t.detail()).contains("name 는 비어 있지 않은 문자열"));
+        assertThat(cloud.executions).isEmpty();
+    }
+
     @Test
-    void candidateBelowPolicyThresholdMakesNoEvent() throws Exception {
-        fire("redis:main", "mem_high", 0.75); // 후보 알림 (70%) 은 넘고 정책 (80%) 은 못 넘은 값
+    void wasPromptListsOnlyAsgsNoTargetOwns() throws Exception {
+        propose("asg-free", 1);
+        fire("ecs:was-api", "error_5xx", 0.5);
+
+        assertThat(onlyDecision().outcome()).isEqualTo(Outcome.DRY_RUN);
+        assertThat(llm.sentText()).contains("허용 ASG: asg-free\n")
+                .doesNotContain("asg-pg", "asg-redis", "asg-mongo");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"postgres:main, postgres", "redis:main, redis", "mongodb:main, mongodb"})
+    void hostCpuRuleReadsOwnRole(String target, String role) {
+        assertThat(props.policy().targets().get(target).rules().get("cpu_high").promql())
+                .contains("role=\"" + role + "\"");
+    }
+
+    @Test
+    void valueBelowPolicyThresholdMakesNoEvent() throws Exception {
+        fire("redis:main", "cpu_high", 0.70);
         assertThat(mongo.findAll(IncidentEvent.class)).isEmpty();
         assertThat(llm.requests).isEmpty();
     }
