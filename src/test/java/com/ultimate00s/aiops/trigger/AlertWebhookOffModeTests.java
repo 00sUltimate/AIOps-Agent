@@ -44,7 +44,7 @@ class AlertWebhookOffModeTests {
         MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(securityFilterChain).build();
         mvc.perform(post("/internal/v1/alerts").header("Authorization", "Bearer test-token")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"alerts\":[{\"status\":\"firing\",\"labels\":{\"aiops_target\":\"ecs:was-api\"}}]}"))
+                .content("{\"alerts\":[{\"status\":\"firing\",\"labels\":{\"target\":\"ecs:was-api\"}}]}"))
                 .andExpect(status().isAccepted());
         assertThat(metrics.queried).isEmpty();
         assertThat(mongo.findAll(IncidentEvent.class)).isEmpty();

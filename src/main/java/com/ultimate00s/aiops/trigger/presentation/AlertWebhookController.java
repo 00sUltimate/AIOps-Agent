@@ -50,8 +50,10 @@ class AlertWebhookController {
         }
         Set<String> targets = new LinkedHashSet<>();
         for (Alert alert : payload.alerts() == null ? List.<Alert>of() : payload.alerts()) {
-            String target = alert.labels() == null ? null : alert.labels().get("aiops_target");
-            if ("firing".equals(alert.status()) && target != null && service.knows(target)) {
+            String target = alert.labels() == null ? null : alert.labels().get("target");
+            // notify_only 알림은 사람 알림 전용이라 판단 경로에 넣지 않는다.
+            boolean notifyOnly = alert.labels() != null && "true".equals(alert.labels().get("notify_only"));
+            if ("firing".equals(alert.status()) && !notifyOnly && target != null && service.knows(target)) {
                 targets.add(target);
             } else {
                 log.info("처리 대상이 아닌 알림 무시: status={}, target={}", alert.status(), target);

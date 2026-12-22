@@ -63,7 +63,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 ## 트리거 (Alertmanager 웹훅)
 
 `POST /internal/v1/alerts` — `Authorization: Bearer <AIOPS_WEBHOOK_TOKEN>` (HTTP Basic 대상이 아니다. 없거나 틀리면 401 `ERR_UNAUTHORIZED`).
-본문은 Alertmanager 웹훅 형식이고, 알림 라벨 `aiops_target` 이 `application.yaml` 의 `aiops.policy.targets` 키와 같은 `firing` 알림만 처리한다. 처리에 성공하면 `202` (무시한 알림도 포함). Prometheus 조회 실패 등 처리 중 예외는 `5xx` 로 나가 Alertmanager 가 재시도한다.
+본문은 Alertmanager 웹훅 형식이고, 알림 라벨 `target` 이 `application.yaml` 의 `aiops.policy.targets` 키와 같은 `firing` 알림만 (`notify_only="true"` 라벨이 붙은 알림 전용 알림은 제외) 처리한다. 처리에 성공하면 `202` (무시한 알림도 포함). Prometheus 조회 실패 등 처리 중 예외는 `5xx` 로 나가 Alertmanager 가 재시도한다.
 
 1. 대상의 규칙 PromQL 을 Prometheus 로 조회해 `score = Σ weight·max(0, (값−임계값)/임계값)` 를 계산한다. `score ≥ 1.0` 이거나 `critical` 규칙이 임계값을 넘으면 통과. 모든 지표가 비면 이벤트를 만들지 않는다.
 2. 억제 순서: `alert-only` 대상 → 점수 미달 → 같은 대상 `OPEN` 이벤트 (병합) → 활성 판단 (`IN_PROGRESS` · `PENDING_APPROVAL` 이 `active-decision-window` 안, `SUPPRESSED`/`ACTIVE_DECISION`) → 쿨다운 (`EXECUTED` 판단이 `cooldown` 안, `SUPPRESSED`/`COOLDOWN`).
