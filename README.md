@@ -72,3 +72,14 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
    위반 코드: `LOW_CONFIDENCE` · `TARGET_NOT_CONFIGURED` · `NOT_SCALE_OUT` · `OUT_OF_RANGE` · `STEP_TOO_LARGE` · `DEPLOYMENT_IN_PROGRESS` · `TASK_NOT_IN_SERVICE` · `ASG_NOT_ALLOWED` · `INSTANCE_NOT_ALLOWED` · `STATE_UNAVAILABLE` (상태 조회 실패 — 막는다).
 4. 통과한 L2 는 `DRY_RUN` 모드면 `DRY_RUN` 으로 기록만, `AUTO` 모드면 판단 기록을 `IN_PROGRESS` 로 **저장한 뒤에만** 실행 직전 정책을 한 번 더 검사하고 AWS API (`UpdateService` · `StopTask` · `SetDesiredCapacity` · `RebootInstances`) 를 부른다. 실패하면 2회 재시도 후 `EXECUTION_FAILED`.
 5. 실행에 성공하면 `verify-delay` 뒤 이벤트 규칙의 PromQL 을 다시 읽어 `verification` 을 채우고 `EXECUTED` 로 닫는다 (검증 조회가 실패해도 `EXECUTED`, 타임라인에 남긴다).
+
+## ECR 배포 (CD)
+
+`.github/workflows/cd-ecr.yml` 이 `main` push (PR 머지) 와 수동 실행 (Actions 탭의 Run workflow, `workflow_dispatch`) 때 루트 `Dockerfile` 로 이미지를 빌드해 Amazon ECR 에 올린다. TripAdvisor WAS 의 CD 와 같은 모양이다.
+
+- **secret 3개** (저장소 Settings › Secrets): `AWS_ACCESS_KEY_ID` · `AWS_SECRET_ACCESS_KEY` · `AWS_REGION`. 하나라도 비면 첫 단계에서 `::error::` 로 실패한다.
+- **리포 이름**: `tripadvisor/infcore`, 태그는 커밋 SHA 와 `latest`. 워크플로는 리포를 만들지 않는다 (미리 있어야 하고 태그 불변성은 MUTABLE).
+- **IAM 최소 권한**: `ecr:GetAuthorizationToken` (리소스 `*`) 과 `ecr:BatchCheckLayerAvailability` · `ecr:InitiateLayerUpload` · `ecr:UploadLayerPart` · `ecr:CompleteLayerUpload` · `ecr:PutImage` · `ecr:BatchGetImage` (리소스 `arn:aws:ecr:<region>:<account>:repository/tripadvisor/infcore`).
+- **main 에서만 실행된다.** 다른 브랜치에서 수동 실행하면 잡을 건너뛴다. `latest` 는 push 시점에 main head 인 커밋일 때만 갱신된다.
+- 이미지는 linux/amd64 로 빌드된다. CD 는 main 의 Verify 를 기다리지 않는다 (PR 단계 통과가 머지 조건).
+- ECS 태스크 정의 갱신 · 서비스 재배포는 하지 않는다.
