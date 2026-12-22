@@ -54,7 +54,10 @@ import org.testcontainers.mongodb.MongoDBContainer;
 @Testcontainers
 @SpringBootTest(properties = {"aiops.console.password=test-password", "aiops.webhook.token=test-token",
         "aiops.llm.base-url=http://llm-gateway.invalid/v1", "aiops.llm.api-key=test-llm-api-key",
-        "aiops.llm.model=test-model"})
+        "aiops.llm.model=test-model",
+        // 기본 정책에는 alert-only 대상이 없어 테스트용으로 하나 둔다.
+        "aiops.policy.targets[nginx\\:db-proxy].resource=Nginx",
+        "aiops.policy.targets[nginx\\:db-proxy].alert-only=true"})
 class ConsoleApiTests {
 
     @Container
@@ -125,7 +128,7 @@ class ConsoleApiTests {
         call("/api/v1/aiops/status").andExpect(status().isOk())
                 .andExpect(jsonPath("$.mode").value("DRY_RUN"))
                 .andExpect(jsonPath("$.checkedAt").isNotEmpty())
-                .andExpect(jsonPath("$.targets", hasSize(3)))
+                .andExpect(jsonPath("$.targets", hasSize(5)))
                 .andExpect(jsonPath(was + ".resource", contains("ECS / WAS")))
                 .andExpect(jsonPath(was + ".stale", contains(true)))
                 .andExpect(jsonPath(was + ".rules[?(@.name == 'cpu_high')].value", contains(0.89)))
@@ -139,9 +142,9 @@ class ConsoleApiTests {
                 .andExpect(jsonPath(pg + ".stale", contains(false)))
                 .andExpect(jsonPath(pg + ".rules[0].value", contains(0.5)))
                 .andExpect(jsonPath(pg + ".rules[0].breached", contains(false)))
-                .andExpect(jsonPath("$.targets[?(@.target == 'redis:main')].alertOnly", contains(true)))
-                .andExpect(jsonPath("$.targets[?(@.target == 'redis:main')].rules[*]", hasSize(0)));
-        assertThat(PROMETHEUS.paths).containsOnly("/api/v1/query").hasSize(4);
+                .andExpect(jsonPath("$.targets[?(@.target == 'nginx:db-proxy')].alertOnly", contains(true)))
+                .andExpect(jsonPath("$.targets[?(@.target == 'nginx:db-proxy')].rules[*]", hasSize(0)));
+        assertThat(PROMETHEUS.paths).containsOnly("/api/v1/query").hasSize(7);
     }
 
     @Test
@@ -184,7 +187,7 @@ class ConsoleApiTests {
                 .andExpect(jsonPath("$.targets['ecs:was-api'].rules.cpu_high.weight").value(1.0))
                 .andExpect(jsonPath("$.targets['ecs:was-api'].rules.cpu_high.severity").value("WARNING"))
                 .andExpect(jsonPath("$.targets['ecs:was-api'].rules.cpu_high.unit").value("PERCENT"))
-                .andExpect(jsonPath("$.targets['redis:main'].alertOnly").value(true))
+                .andExpect(jsonPath("$.targets['nginx:db-proxy'].alertOnly").value(true))
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(body).doesNotContain("test-token", "test-password", "test-llm-api-key", "llm-gateway.invalid",
                 PROMETHEUS.baseUrl(), "127.0.0.1", "baseUrl", "apiKey", "password", "token");
@@ -332,7 +335,7 @@ class ConsoleApiTests {
     void rulesAreQueriedConcurrentlyWithinOneRequest() throws Exception {
         PROMETHEUS.delayMs = 1500;
         saveDecision("DEC-SLOW", null, WAS, Instant.now().minus(1, ChronoUnit.HOURS));
-        // 차례로 조회하면 status 는 4 × 1.5초, metrics 는 3 × 1.5초가 걸린다.
+        // 차례로 조회하면 status 는 7 × 1.5초, metrics 는 3 × 1.5초가 걸린다.
         long started = System.nanoTime();
         call("/api/v1/aiops/status").andExpect(status().isOk());
         assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isLessThan(java.time.Duration.ofMillis(3000));
@@ -343,9 +346,9 @@ class ConsoleApiTests {
 
     @Test
     void metricsHasNoSeriesForTargetWithoutRules() throws Exception {
-        saveDecision("DEC-REDIS", null, "redis:main", Instant.now());
+        saveDecision("DEC-NGINX", null, "nginx:db-proxy", Instant.now());
         saveDecision("DEC-UNKNOWN", null, "unknown:x", Instant.now());
-        call("/api/v1/aiops/decisions/DEC-REDIS/metrics").andExpect(status().isOk())
+        call("/api/v1/aiops/decisions/DEC-NGINX/metrics").andExpect(status().isOk())
                 .andExpect(jsonPath("$.series", hasSize(0)));
         call("/api/v1/aiops/decisions/DEC-UNKNOWN/metrics").andExpect(status().isOk())
                 .andExpect(jsonPath("$.series", hasSize(0)));

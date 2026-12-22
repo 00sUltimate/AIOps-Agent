@@ -31,6 +31,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 | `AIOPS_ECS_CLUSTER` · `AIOPS_ECS_SERVICE` | 아니오 | 없음 | 스케일 아웃 · 태스크 중지 대상 ECS 서비스. 비면 해당 도구 · 조치가 막힌다 |
 | `AIOPS_TARGET_GROUP_ARN` | 아니오 | 없음 | `describe_target_health` 대상 그룹 |
 | `AIOPS_ASG_NAMES` | 아니오 | 없음 | 조회 · desired 변경을 허용할 ASG 이름 (쉼표 구분 allowlist) |
+| `AIOPS_POSTGRES_ASG_NAME` · `AIOPS_REDIS_ASG_NAME` · `AIOPS_MONGODB_ASG_NAME` | 아니오 | 없음 | 계층별 2번째 노드 ASG 이름. 같은 이름이 `AIOPS_ASG_NAMES` 에도 있어야 한다. 비면 그 계층의 `ASG_SET_DESIRED` 를 `TARGET_NOT_CONFIGURED` 로 막고 경고 로그 · 판단 타임라인에 남긴다 |
 | `AIOPS_REBOOTABLE_INSTANCE_IDS` | 아니오 | 없음 | 재부팅을 허용할 EC2 인스턴스 ID (쉼표 구분). allowlist ASG 의 구성원도 허용 |
 
 ## 콘솔
@@ -70,6 +71,16 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 3. 통과하면 `aiops_events` 에 `OPEN` 으로 저장하고 `IncidentHandler` 를 비동기로 한 번 부른다. 대상당 `OPEN` 이벤트는 부분 유니크 인덱스로 하나만 둔다 (기동 시 생성).
 4. 판단이 끝나면 (처리 중 예외가 나도) 이벤트를 `CLOSED` 로 닫는다.
 
+데이터 계층 대상 (`postgres:main` · `redis:main` · `mongodb:main`) 의 규칙은 `critical` 이라 임계값을 넘으면 바로 통과한다. 조정 대상은 그 계층의 2번째 노드 ASG 하나다.
+
+| 대상 | 규칙 (임계) | DockerSource 알림 |
+|---|---|---|
+| `postgres:main` | 연결 비율 80% · 호스트 CPU 75% | `PostgresConnectionsHigh` · `PostgresHostCpuHigh` |
+| `redis:main` | 메모리 80% | `RedisMemoryHigh` — 지금은 `notify_only="true"` 라 무시된다. 라벨을 떼야 판단이 시작된다 |
+| `mongodb:main` | 호스트 CPU 75% | 아직 없다. `target="mongodb:main"` 알림이 추가돼야 판단이 시작된다 |
+
+노드를 줄이는 판단을 시작하는 알림 · 규칙은 없다.
+
 ## 에이전트 코어 (`agent` 패키지)
 
 이벤트 하나당 판단 기록 (`DEC-yyyyMMdd-NNN`) 하나를 남긴다.
@@ -80,6 +91,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
    LLM 으로 나가는 내용과 저장하는 `transcript` 는 비밀 가림 (`password` · `secret` · `token` · `api key` · `authorization` 값, `Bearer …`, `AKIA…`, URI 의 `user:pass@`) 을 거친다.
 3. 정책 검사 (AI 출력보다 우선): `NO_ACTION` L1 · `ECS_SCALE_OUT` · `ECS_STOP_TASK` · `ASG_SET_DESIRED` · `EC2_REBOOT` L2 · `PROPOSE_CHANGE` L3 (`PENDING_APPROVAL`) · 그 밖 L4 (`UNKNOWN_ACTION`).
    위반 코드: `LOW_CONFIDENCE` · `TARGET_NOT_CONFIGURED` · `NOT_SCALE_OUT` · `OUT_OF_RANGE` · `STEP_TOO_LARGE` · `DEPLOYMENT_IN_PROGRESS` · `TASK_NOT_IN_SERVICE` · `ASG_NOT_ALLOWED` · `INSTANCE_NOT_ALLOWED` · `STATE_UNAVAILABLE` (상태 조회 실패 — 막는다).
+   ASG 이름이 정해진 대상 (데이터 계층) 은 허용 목록 안이라도 다른 ASG 를 조정하면 `ASG_NOT_ALLOWED` 다.
 4. 통과한 L2 는 `DRY_RUN` 모드면 `DRY_RUN` 으로 기록만, `AUTO` 모드면 판단 기록을 `IN_PROGRESS` 로 **저장한 뒤에만** 실행 직전 정책을 한 번 더 검사하고 AWS API (`UpdateService` · `StopTask` · `SetDesiredCapacity` · `RebootInstances`) 를 부른다. 실패하면 2회 재시도 후 `EXECUTION_FAILED`.
 5. 실행에 성공하면 `verify-delay` 뒤 이벤트 규칙의 PromQL 을 다시 읽어 `verification` 을 채우고 `EXECUTED` 로 닫는다 (검증 조회가 실패해도 `EXECUTED`, 타임라인에 남긴다).
 

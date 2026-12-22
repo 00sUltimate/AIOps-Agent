@@ -44,7 +44,8 @@ import org.testcontainers.mongodb.MongoDBContainer;
 
 @Testcontainers
 @Import(TriggerFakes.class)
-@SpringBootTest(properties = {"aiops.console.password=test-password", "aiops.webhook.token=test-token"})
+@SpringBootTest(properties = {"aiops.console.password=test-password", "aiops.webhook.token=test-token",
+        "aiops.policy.targets[redis\\:main].alert-only=true"})
 class AlertWebhookTests {
 
     @Container
@@ -172,6 +173,7 @@ class AlertWebhookTests {
 
     @Test
     void alertOnlyTargetMakesNoEvent() throws Exception {
+        metrics.values.put(promql("redis:main", "mem_high"), 0.95); // alert-only 가 아니면 통과할 값
         fire("redis:main").andExpect(status().isAccepted());
         assertThat(events()).isEmpty();
         assertThat(handler.handled).isEmpty();

@@ -101,13 +101,15 @@ public record AiopsProperties(
             @NotNull Map<String, @Valid Target> targets) {
     }
 
-    public record Target(@NotBlank String resource, boolean alertOnly, Duration cooldown,
+    // asg 는 이 대상만 조정할 수 있는 ASG 이름이다. 키가 없으면 (null) 제한이 없고, 키는 있는데 비면 ("") 미설정이라 조정을 막는다.
+    public record Target(@NotBlank String resource, boolean alertOnly, Duration cooldown, String asg,
             Map<String, @Valid Rule> rules) {
 
         private static final Duration DEFAULT_COOLDOWN = Duration.ofMinutes(5);
 
         public Target {
             cooldown = cooldown == null ? DEFAULT_COOLDOWN : cooldown;
+            asg = asg == null ? null : asg.trim();
             // 빈 맵 (rules: {}) 은 바인딩되지 않고 null 로 온다.
             rules = rules == null ? Map.of() : rules;
         }
