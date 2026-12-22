@@ -71,7 +71,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 3. 통과하면 `aiops_events` 에 `OPEN` 으로 저장하고 `IncidentHandler` 를 비동기로 한 번 부른다. 대상당 `OPEN` 이벤트는 부분 유니크 인덱스로 하나만 둔다 (기동 시 생성).
 4. 판단이 끝나면 (처리 중 예외가 나도) 이벤트를 `CLOSED` 로 닫는다.
 
-데이터 계층 대상 (`postgres:main` · `redis:main` · `mongodb:main`) 의 규칙은 `critical` 이라 임계값을 넘으면 바로 통과한다. `ASG_SET_DESIRED` 로는 그 계층의 2번째 노드 ASG 만 조정한다 (`ECS_SCALE_OUT` · `EC2_REBOOT` 등 다른 조치는 계층으로 제한하지 않는다). `aiops.policy` 에 모르는 키가 있으면 기동이 실패한다.
+데이터 계층 대상 (`postgres:main` · `redis:main` · `mongodb:main`) 의 규칙은 `critical` 이라 임계값을 넘으면 바로 통과한다. `ASG_SET_DESIRED` 로는 그 계층의 2번째 노드 ASG 만 조정한다 (`ECS_SCALE_OUT` · `EC2_REBOOT` 등 다른 조치는 계층으로 제한하지 않는다). 설정 파일 · 명령행 인자의 `aiops.policy` 에 모르는 키가 있으면 기동이 실패한다 (환경 변수로 준 키는 검사하지 않는다).
 
 | 대상 | 규칙 (임계) | DockerSource 알림 |
 |---|---|---|
