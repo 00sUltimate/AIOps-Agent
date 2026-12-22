@@ -21,6 +21,11 @@ class AiopsPropertiesTests {
     }
 
     @Test
+    void targetAsgNameIsTrimmedLikeTheAllowlist() {
+        assertThat(new AiopsProperties.Target("R", false, null, " asg-a ", null).asg()).isEqualTo("asg-a");
+    }
+
+    @Test
     void secretsAreMaskedInToString() {
         assertThat(new AiopsProperties.Webhook("tok-123").toString()).doesNotContain("tok-123");
         assertThat(new ConsoleProperties("admin", "pw-123").toString()).doesNotContain("pw-123").contains("admin");

@@ -68,6 +68,25 @@ class SecurityTests {
     }
 
     @Test
+    void startupFailsOnUnknownPolicyTargetKey() {
+        assertThatThrownBy(() -> new SpringApplicationBuilder(AiopsAgentApplication.class)
+                .properties("server.port=0")
+                .run("--aiops.console.password=test-password", "--aiops.webhook.token=test-token",
+                        "--aiops.policy.targets[redis:main].asg-name=asg-a"))
+                .hasStackTraceContaining("UnboundConfigurationPropertiesException")
+                .hasStackTraceContaining("asg-name");
+    }
+
+    @Test
+    void startupFailsWhenTwoTargetsShareAsg() {
+        assertThatThrownBy(() -> new SpringApplicationBuilder(AiopsAgentApplication.class)
+                .properties("server.port=0")
+                .run("--aiops.console.password=test-password", "--aiops.webhook.token=test-token",
+                        "--AIOPS_REDIS_ASG_NAME=asg-same", "--AIOPS_MONGODB_ASG_NAME=asg-same"))
+                .hasStackTraceContaining("Duplicate ASG name in aiops.policy.targets: asg-same");
+    }
+
+    @Test
     void startupFailsWhenLlmRequestTimeoutIsNotPositive() {
         assertThatThrownBy(() -> new SpringApplicationBuilder(AiopsAgentApplication.class)
                 .properties("server.port=0")

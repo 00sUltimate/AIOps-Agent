@@ -154,7 +154,15 @@ class DecisionAgent {
                         Display.format(r.unit(), r.value()), Display.format(r.unit(), r.threshold()),
                         r.severity(), r.breached() ? ", 초과" : ""))
                 .collect(Collectors.joining("\n"));
-        List<String> asgs = props.aws().asg().names();
+        List<String> names = props.aws().asg().names().stream()
+                .filter(n -> !props.policy().asgOwnedByOther(event.target(), n)).toList();
+        String asg = props.policy().targets().get(event.target()).asg();
+        String allowed;
+        if (asg == null) {
+            allowed = names.isEmpty() ? "없음" : String.join(", ", names);
+        } else {
+            allowed = asg.isEmpty() ? "없음 (이 대상의 ASG 이름이 설정되지 않음)" : asg + " (이 대상의 2번째 노드)";
+        }
         return """
                 이상 이벤트가 감지됐다. 조사하고 submit_decision 으로 판단을 제출하라.
                 - 이벤트: %s (%s)
@@ -166,6 +174,6 @@ class DecisionAgent {
                 규칙 값:
                 %s
                 """.formatted(event.title(), event.id(), event.target(), event.resource(), event.score(),
-                event.openedAt(), props.mode(), asgs.isEmpty() ? "없음" : String.join(", ", asgs), rules);
+                event.openedAt(), props.mode(), allowed, rules);
     }
 }

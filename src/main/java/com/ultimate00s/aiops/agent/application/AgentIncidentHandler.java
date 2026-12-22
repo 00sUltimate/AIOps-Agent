@@ -117,6 +117,12 @@ class AgentIncidentHandler implements IncidentHandler {
         d.timeline.add(new TimelineEntry(event.openedAt(), "이벤트 감지",
                 "%s · 점수 %.2f".formatted(event.title(), event.score())));
 
+        if ("".equals(targetAsg(event))) {
+            log.warn("ASG name is not configured, scaling proposals are blocked: eventId={}, target={}", event.id(),
+                    event.target());
+            timeline(d, "ASG 설정 확인", "이 대상의 ASG 이름이 설정되지 않아 조정을 제안하지 않음");
+        }
+
         String skip = skipReason();
         if (skip != null) {
             log.info("AI 를 부르지 않음 — 기본 정책: eventId={}, reason={}", event.id(), skip);
@@ -133,7 +139,7 @@ class AgentIncidentHandler implements IncidentHandler {
         }
         SubmittedDecision s = run.decision();
         applyAi(d, s);
-        Verdict verdict = policy.check(s);
+        Verdict verdict = check(event, s);
         ActionType type = s.actionType().orElse(null);
         d.action = new Action(s.action(), s.params(), verdict.level(), s.confidence());
         d.policy = new Policy(verdict.passed(), verdict.violations());
@@ -162,6 +168,27 @@ class AgentIncidentHandler implements IncidentHandler {
                 }
             }
         }
+    }
+
+    private String targetAsg(IncidentEvent event) {
+        return props.policy().targets().get(event.target()).asg();
+    }
+
+    /** 허용 목록 안이라도 다른 대상의 ASG 는 조정하지 못하고, 자기 ASG 가 정해진 대상은 그것만 조정한다. 나머지는 정책 검사가 판정한다. */
+    private Verdict check(IncidentEvent event, SubmittedDecision s) {
+        if (s.actionType().orElse(null) != ActionType.ASG_SET_DESIRED) {
+            return policy.check(s);
+        }
+        String asg = targetAsg(event);
+        String name = s.stringParam("name");
+        String violation = null;
+        if ("".equals(asg)) {
+            violation = PolicyValidator.TARGET_NOT_CONFIGURED;
+        } else if (asg == null ? props.policy().asgOwnedByOther(event.target(), name) : !asg.equals(name)) {
+            violation = PolicyValidator.ASG_NOT_ALLOWED;
+        }
+        return violation == null ? policy.check(s)
+                : new Verdict(ActionType.ASG_SET_DESIRED.level(), List.of(violation));
     }
 
     private void execute(IncidentEvent event, Draft d, Progress p, SubmittedDecision s, ActionType type) {

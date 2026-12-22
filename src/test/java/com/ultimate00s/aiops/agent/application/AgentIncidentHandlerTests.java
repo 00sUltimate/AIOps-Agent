@@ -59,7 +59,8 @@ import tools.jackson.databind.json.JsonMapper;
         "aiops.mode=AUTO", "aiops.policy.verify-delay=0s",
         "aiops.llm.base-url=http://127.0.0.1:9/v1", "aiops.llm.api-key=sk-live-SECRETKEY", "aiops.llm.model=m",
         "aiops.aws.ecs.cluster=prod", "aiops.aws.ecs.service=was", "aiops.aws.asg.names=asg-a",
-        "aiops.aws.target-group-arn=arn:tg", "aiops.aws.rebootable-instance-ids=i-ok"})
+        "aiops.aws.target-group-arn=arn:tg", "aiops.aws.rebootable-instance-ids=i-ok",
+        "AIOPS_REDIS_ASG_NAME=asg-unlisted"})
 class AgentIncidentHandlerTests {
 
     @Container
@@ -107,8 +108,12 @@ class AgentIncidentHandlerTests {
     }
 
     IncidentEvent openEvent() {
+        return openEvent(WAS);
+    }
+
+    IncidentEvent openEvent(String target) {
         Instant at = Instant.now().minusSeconds(3);
-        IncidentEvent e = new IncidentEvent(events.nextId(at), WAS, "ECS / WAS", "WAS CPU 임계치 초과",
+        IncidentEvent e = new IncidentEvent(events.nextId(at), target, "ECS / WAS", "WAS CPU 임계치 초과",
                 List.of(new RuleResult("cpu_high", "WAS CPU 임계치 초과", 0.89, 0.7, Severity.WARNING, Unit.PERCENT,
                         true)),
                 1.2, Status.OPEN, null, at, at, null);
@@ -258,6 +263,31 @@ class AgentIncidentHandlerTests {
     void asgOutsideAllowlistIsBlocked() {
         assertBlocked("ASG_SET_DESIRED", "{\"name\":\"asg-evil\",\"desiredCapacity\":3}", 0.9,
                 PolicyValidator.ASG_NOT_ALLOWED);
+    }
+
+    @Test
+    void targetWithoutAsgNameCannotProposeAsgChange() {
+        // asg-a 는 허용 목록에 있지만 postgres:main 의 ASG 이름은 설정되지 않았다.
+        IncidentEvent e = openEvent("postgres:main");
+        llm.submit(submit("ASG_SET_DESIRED", "{\"name\":\"asg-a\",\"desiredCapacity\":3}", 0.9));
+        handler().handle(e);
+        Decision d = only();
+        assertThat(cloud.executions).isEmpty();
+        assertThat(d.outcome()).isEqualTo(Outcome.POLICY_BLOCKED);
+        assertThat(d.policy().violations()).containsExactly(PolicyValidator.TARGET_NOT_CONFIGURED);
+        assertThat(stages(d)).contains("ASG 설정 확인");
+        assertThat(llm.sentText()).contains("이 대상의 ASG 이름이 설정되지 않음");
+    }
+
+    @Test
+    void targetAsgMissingFromAllowlistIsBlocked() {
+        IncidentEvent e = openEvent("redis:main");
+        llm.submit(submit("ASG_SET_DESIRED", "{\"name\":\"asg-unlisted\",\"desiredCapacity\":1}", 0.9));
+        handler().handle(e);
+        Decision d = only();
+        assertThat(cloud.executions).isEmpty();
+        assertThat(d.outcome()).isEqualTo(Outcome.POLICY_BLOCKED);
+        assertThat(d.policy().violations()).containsExactly(PolicyValidator.ASG_NOT_ALLOWED);
     }
 
     @Test

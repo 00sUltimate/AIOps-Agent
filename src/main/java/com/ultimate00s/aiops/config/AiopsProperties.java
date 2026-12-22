@@ -11,8 +11,10 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.hibernate.validator.constraints.time.DurationMin;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.StringUtils;
@@ -99,15 +101,34 @@ public record AiopsProperties(
             @NotNull Duration activeDecisionWindow,
             @NotNull Duration verifyDelay,
             @NotNull Map<String, @Valid Target> targets) {
+
+        // 한 ASG 의 주인이 둘이면 어느 대상도 조정할 수 없으므로 기동을 거부한다.
+        public Policy {
+            Set<String> owned = new HashSet<>();
+            for (Target t : targets == null ? List.<Target>of() : targets.values()) {
+                if (StringUtils.hasText(t.asg()) && !owned.add(t.asg())) {
+                    throw new IllegalArgumentException("Duplicate ASG name in aiops.policy.targets: " + t.asg());
+                }
+            }
+        }
+
+        /** 다른 대상이 asg 로 가진 이름인지. 그런 ASG 는 주인 대상만 조정한다. */
+        public boolean asgOwnedByOther(String target, String asgName) {
+            return targets.entrySet().stream()
+                    .anyMatch(e -> !e.getKey().equals(target) && asgName.equals(e.getValue().asg()));
+        }
     }
 
-    public record Target(@NotBlank String resource, boolean alertOnly, Duration cooldown,
+    // asg 는 이 대상만 조정할 수 있는 ASG 이름이다. 키가 없으면 (null) 주인 없는 허용 목록 ASG 만 조정하고,
+    // 키는 있는데 비면 ("") 미설정이라 조정을 막는다.
+    public record Target(@NotBlank String resource, boolean alertOnly, Duration cooldown, String asg,
             Map<String, @Valid Rule> rules) {
 
         private static final Duration DEFAULT_COOLDOWN = Duration.ofMinutes(5);
 
         public Target {
             cooldown = cooldown == null ? DEFAULT_COOLDOWN : cooldown;
+            asg = asg == null ? null : asg.trim();
             // 빈 맵 (rules: {}) 은 바인딩되지 않고 null 로 온다.
             rules = rules == null ? Map.of() : rules;
         }
