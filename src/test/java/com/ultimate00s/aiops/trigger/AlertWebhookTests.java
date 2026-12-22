@@ -86,7 +86,7 @@ class AlertWebhookTests {
     }
 
     static String body(String status, String target) {
-        return "{\"alerts\":[{\"status\":\"" + status + "\",\"labels\":{\"alertname\":\"x\",\"aiops_target\":\""
+        return "{\"alerts\":[{\"status\":\"" + status + "\",\"labels\":{\"alertname\":\"x\",\"target\":\""
                 + target + "\"}}],\"receiver\":\"aiops\"}";
     }
 

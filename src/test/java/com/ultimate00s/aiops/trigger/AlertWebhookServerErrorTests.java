@@ -37,7 +37,7 @@ class AlertWebhookServerErrorTests {
 
         int webhook = client.post().uri("/internal/v1/alerts")
                 .header("Authorization", "Bearer test-token").contentType(MediaType.APPLICATION_JSON)
-                .body("{\"alerts\":[{\"status\":\"firing\",\"labels\":{\"aiops_target\":\"ecs:was-api\"}}]}")
+                .body("{\"alerts\":[{\"status\":\"firing\",\"labels\":{\"target\":\"ecs:was-api\"}}]}")
                 .exchange((req, res) -> res.getStatusCode().value());
         int anonymous = client.get().uri("/api/anything").exchange((req, res) -> res.getStatusCode().value());
 

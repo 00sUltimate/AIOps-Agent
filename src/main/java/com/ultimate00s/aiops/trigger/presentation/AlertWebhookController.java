@@ -50,7 +50,7 @@ class AlertWebhookController {
         }
         Set<String> targets = new LinkedHashSet<>();
         for (Alert alert : payload.alerts() == null ? List.<Alert>of() : payload.alerts()) {
-            String target = alert.labels() == null ? null : alert.labels().get("aiops_target");
+            String target = alert.labels() == null ? null : alert.labels().get("target");
             if ("firing".equals(alert.status()) && target != null && service.knows(target)) {
                 targets.add(target);
             } else {
