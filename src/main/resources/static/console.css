@@ -20,8 +20,14 @@ button, select, input { font: inherit; color: inherit; }
 .wm3 { font-weight: 600; font-size: 16px; line-height: 22px; color: #d9e9e7; }
 .wm4 { font-weight: 500; font-size: 14px; line-height: 19px; color: #accfca; }
 .ctx { display: flex; align-items: center; gap: 14px; font-weight: 500; font-size: 13px; line-height: 18px; color: #b9cbce; }
-.chip { height: 30px; padding: 8px; border-radius: 6px; background: #233e45; display: flex; align-items: center; gap: 5px; font-weight: 500; font-size: 12px; line-height: 17px; color: #d8e9e4; }
+.chip { white-space: nowrap; height: 30px; padding: 8px; border-radius: 6px; background: #233e45; display: flex; align-items: center; gap: 5px; font-weight: 500; font-size: 12px; line-height: 17px; color: #d8e9e4; }
 .chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #8fb5ad; }
+/* 연결 상태: 마지막 조회 결과. 점 색과 글자를 함께 바꾼다 */
+.conn { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.conn::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #8fb5ad; }
+.conn[data-state="ok"]::before { background: #4fc79a; }
+.conn[data-state="fail"] { color: #ffb4ad; }
+.conn[data-state="fail"]::before { background: #f0645a; }
 
 .main { max-width: 1440px; margin: 0 auto; padding: 30px 44px 20px; display: flex; flex-direction: column; gap: 18px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -85,6 +91,31 @@ button, select, input { font: inherit; color: inherit; }
 .pg:hover:not(:disabled) { background: #f0f3f6; }
 .pg[aria-current="page"] { background: #e2f4ef; color: var(--teal); font-weight: 700; }
 .pg:disabled { opacity: .4; cursor: default; }
+.t-right { display: flex; align-items: center; gap: 14px; }
+.fresh { font: 400 13px/18px var(--mono); color: var(--faint); white-space: nowrap; }
+.slot:empty { display: none; }
+
+/* 확인 필요 배너 */
+.alerts { padding: 16px 18px; background: #fff; border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
+.al-head { display: flex; align-items: center; gap: 10px; }
+.al-head h2 { margin: 0; font-weight: 700; font-size: 16px; line-height: 22px; }
+.al-more { margin-left: auto; padding: 0; border: 0; background: none; font-weight: 600; font-size: 14px; line-height: 19px; color: var(--teal); cursor: pointer; }
+.al-row { min-height: 52px; padding: 8px 12px; border-radius: 7px; background: #f7f9fa; display: flex; align-items: center; gap: 12px; }
+.al-row:hover, .al-row:focus-visible { background: #f0faf7; }
+.al-row .tag { flex: none; }
+.al-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.al-body > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.al-at { flex: none; font: 400 13px/18px var(--mono); color: var(--mute); }
+.al-row .arrow { flex: none; font-weight: 500; font-size: 22px; line-height: 1; color: var(--faint); }
+.al-row:hover .arrow, .al-row:focus-visible .arrow { color: var(--teal); }
+
+/* 안내 · 오류 상자 (결과 태그 색) */
+.notice { padding: 12px 16px; border-radius: 8px; display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
+.notice strong { font-weight: 700; flex: none; }
+.notice span { min-width: 0; }
+.notice.warning { background: #fff1c2; color: #682d03; }
+.notice.danger { background: #fdd3d0; color: #900b09; }
+
 .foot { height: 24px; display: flex; align-items: center; justify-content: space-between; font-size: 12px; line-height: 17px; color: var(--faint); }
 .foot span:first-child { font-weight: 500; }
 
@@ -103,6 +134,11 @@ button, select, input { font: inherit; color: inherit; }
 .crumb .sep { color: var(--faint); }
 .crumb .mono { font: 500 13px/18px var(--mono); color: var(--mute); }
 .crumb .at { font: 400 13px/18px var(--mono); color: var(--mute); }
+.crumb-r { display: flex; align-items: center; gap: 14px; }
+.meta { margin: 8px 0 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; line-height: 19px; }
+.meta > div { display: flex; gap: 6px; min-width: 0; }
+.meta dt { flex: none; color: var(--mute); }
+.meta dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 .title-block { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .title-block h1 { margin: 0 0 5px; font-weight: 700; font-size: 33px; line-height: 46px; }
 .title-block p { margin: 0; font-weight: 500; font-size: 15px; line-height: 21px; color: var(--mute); }
@@ -153,6 +189,9 @@ button, select, input { font: inherit; color: inherit; }
 .kv dt { font-weight: 500; color: var(--mute); flex: none; }
 .kv dd { margin: 0; font: 500 14px/19px var(--mono); text-align: right; overflow-wrap: anywhere; }
 .viol { margin: 0; padding-left: 18px; font-size: 14px; line-height: 19px; }
+.params .kv { margin-top: 4px; }
+.viol li { overflow-wrap: anywhere; }
+.viol .code { margin-left: 8px; font: 400 12px/17px var(--mono); color: var(--faint); }
 details summary { cursor: pointer; font-weight: 600; font-size: 14px; line-height: 19px; color: var(--teal); }
 .turn { margin-top: 10px; padding: 10px 12px; background: #f7f9fa; border: 1px solid var(--line); border-radius: 7px; }
 .turn .role { font: 600 12px/17px var(--mono); color: var(--mute); text-transform: uppercase; }
@@ -166,6 +205,20 @@ details summary { cursor: pointer; font-weight: 600; font-size: 14px; line-heigh
   .cols { grid-template-columns: minmax(0, 1fr); }
   .main { padding-left: 20px; padding-right: 20px; }
   .gh { padding: 0 20px; }
+}
+/* 좁은 화면: 새로 넣은 요소 (연결 상태 · 갱신 시각 · 배너 · 메타 줄) 가 넘치지 않게 줄을 바꾼다 */
+@media (max-width: 600px) {
+  .wm2, .wm3, .wm4, .region { display: none; }
+  .gh { padding: 0 16px; gap: 12px; }
+  .brand { gap: 10px; min-width: 0; }
+  .wm1 { font-size: 17px; }
+  .ctx { gap: 8px; flex: none; }
+  .t-head { height: auto; min-height: 58px; padding: 12px 20px; flex-wrap: wrap; gap: 4px 12px; }
+  .al-row { flex-wrap: wrap; row-gap: 6px; }
+  .al-at { margin-left: auto; }
+  .al-body { order: 3; flex-basis: 100%; }
+  .crumb { height: auto; flex-wrap: wrap; gap: 4px 12px; }
+  .crumb-r { flex-wrap: wrap; gap: 2px 12px; }
 }
 .card.tight { gap: 6px; }
 .card.tight.kvc { gap: 7px; }

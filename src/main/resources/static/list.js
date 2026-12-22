@@ -1,26 +1,35 @@
-import { h, kst, outcomeTag, durationText, fetchJson } from "./console.js";
+import { h, kst, outcomeTag, durationText, fetchJson, now, every, staleNotice, keepFocus, REFRESH_MS } from "./console.js";
 
 const SIZE = 8;
 const $ = (id) => document.getElementById(id);
 const HOURS_LABEL = { 1: "최근 1시간", 6: "최근 6시간", 24: "최근 24시간", 168: "최근 7일", 720: "최근 30일" };
 let ctl;
+let busy = false;
+let loaded = false; // 한 번이라도 목록을 받아 그렸는가
 
 const query = () => new URLSearchParams(location.search);
 
 // 상태는 URL 쿼리가 단일 출처다. patch 의 값이 비면 키를 지운다.
-function go(patch, replace = false) {
+function setQuery(patch, replace) {
   const p = query();
   if (!("page" in patch)) p.delete("page");
   for (const [k, v] of Object.entries(patch)) (v ? p.set(k, v) : p.delete(k));
   history[replace ? "replaceState" : "pushState"](null, "", p.size ? `?${p}` : location.pathname);
+}
+
+function go(patch, replace = false) {
+  setQuery(patch, replace);
   load();
 }
 
 function fillSelect(sel, values, current, prefix) {
   const keep = sel.options[0];
-  sel.replaceChildren(keep);
   const all = values.includes(current) || !current ? values : [...values, current];
-  for (const v of all) sel.append(h("option", null, `${prefix}: ${v}`, { value: v }));
+  // 선택지가 같으면 다시 만들지 않는다 (열린 select · 포커스 유지)
+  if ([...sel.options].slice(1).map((o) => o.value).join("\n") !== all.join("\n")) {
+    sel.replaceChildren(keep);
+    for (const v of all) sel.append(h("option", null, `${prefix}: ${v}`, { value: v }));
+  }
   sel.value = current || "";
 }
 
@@ -28,7 +37,7 @@ function state(text, kind, retry) {
   const box = h("div", `state${kind === "alert" ? " err" : ""}`, text, { role: kind });
   if (retry) {
     const b = h("button", "btn", "다시 시도", { type: "button" });
-    b.onclick = load;
+    b.onclick = () => load();
     box.append(b);
   }
   $("rows").replaceChildren(box);
@@ -96,9 +105,49 @@ function renderSummary(s, hours) {
     (s.pendingApproval > 0 ? ` · 승인 필요 ${s.pendingApproval}` : "");
 }
 
-async function load() {
+// 확인 필요 배너: 기간 안의 승인 필요 · 실행 실패 · 정책 차단 최신 3건. 실패해도 목록은 막지 않고 이전 배너를 둔다.
+async function loadAlerts(hours, signal) {
+  let data;
+  try {
+    data = await fetchJson(`/api/v1/aiops/decisions?${new URLSearchParams({ hours, outcome: "NEEDS_CHECK", page: 1, size: 3 })}`, signal, false);
+  } catch {
+    return;
+  }
+  const box = $("alerts");
+  if (!data.items.length) return box.replaceChildren();
+  const head = h("div", "al-head");
+  head.append(h("h2", null, "확인이 필요한 판단"), h("span", "t-count", `${data.total}건`));
+  if (data.total > data.items.length) {
+    const more = h("button", "al-more", "모두 보기", { type: "button" });
+    // 기간만 남기고 다른 필터를 지워 배너 건수와 결과 건수를 맞춘다
+    more.onclick = () => go({ outcome: "NEEDS_CHECK", resource: "", event: "", q: "" });
+    head.append(more);
+  }
+  const rows = data.items.map((it) => {
+    const t = kst(it.decidedAt);
+    const a = h("a", "al-row", null, { href: `decision.html?id=${encodeURIComponent(it.id)}` });
+    const body = h("span", "al-body");
+    body.append(h("span", "t-main", it.eventTitle), h("span", "t-sub", `${it.decisionTitle ?? ""}  ·  ${it.resource ?? ""}`));
+    a.append(outcomeTag(it.outcome), body, h("span", "al-at", `${t.date.slice(5)} ${t.time}`), h("span", "arrow", "›", { "aria-hidden": "true" }));
+    return a;
+  });
+  keepFocus(box, () => box.replaceChildren(head, ...rows));
+}
+
+// silent: 자동 갱신. 불러오는 중 표시를 하지 않고, 실패하면 이전 값을 둔 채 경고만 보인다.
+async function load(silent = false) {
+  if (silent && busy) return;
   ctl?.abort();
-  ctl = new AbortController();
+  const mine = ctl = new AbortController();
+  busy = true;
+  try {
+    await fetchList(silent, mine.signal);
+  } finally {
+    if (ctl === mine) busy = false;
+  }
+}
+
+async function fetchList(silent, signal) {
   const p = query();
   const hours = HOURS_LABEL[p.get("hours")] ? p.get("hours") : "24";
   const page = Math.max(1, parseInt(p.get("page"), 10) || 1);
@@ -109,39 +158,49 @@ async function load() {
   const qs = new URLSearchParams({ hours, page, size: SIZE });
   for (const k of ["outcome", "resource", "event", "q"]) if (p.get(k)) qs.set(k, p.get(k));
 
-  state("불러오는 중…", "status");
+  if (!silent) state("불러오는 중…", "status");
+  loadAlerts(hours, signal);
   let data;
   try {
-    data = await fetchJson(`/api/v1/aiops/decisions?${qs}`, ctl.signal);
+    data = await fetchJson(`/api/v1/aiops/decisions?${qs}`, signal);
   } catch (e) {
     if (e.name === "AbortError") return;
-    state(e.message, "alert", true);
+    if (!silent) {
+      $("stale").replaceChildren();
+      state(e.message, "alert", true);
+    } else if (loaded && !$("stale").firstChild) $("stale").replaceChildren(staleNotice());
     return;
   }
-  // 필터 · 데이터 변화로 현재 페이지가 범위를 벗어나면 마지막 페이지로
+  // 필터 · 데이터 변화로 현재 페이지가 범위를 벗어나면 마지막 페이지로. 같은 요청 안에서 다시 받는다.
   if (!data.items.length && data.total > 0) {
     const last = Math.ceil(data.total / SIZE);
-    go({ page: last > 1 ? String(last) : "" }, true);
-    return;
+    setQuery({ page: last > 1 ? String(last) : "" }, true);
+    return fetchList(silent, signal);
   }
-  renderSummary(data.summary, hours);
-  fillSelect($("resource"), data.facets.resources, p.get("resource"), "리소스");
-  fillSelect($("event"), data.facets.events, p.get("event"), "이벤트");
-  $("t-count").textContent = `${data.total}건`;
-  if (data.items.length) $("rows").replaceChildren(...data.items.map(row));
-  else state("조건에 맞는 판단이 없습니다", "status");
-  renderPager(data.page, data.total);
+  keepFocus(document.querySelector("main"), () => {
+    renderSummary(data.summary, hours);
+    fillSelect($("resource"), data.facets.resources, p.get("resource"), "리소스");
+    fillSelect($("event"), data.facets.events, p.get("event"), "이벤트");
+    $("t-count").textContent = `${data.total}건`;
+    if (data.items.length) $("rows").replaceChildren(...data.items.map(row));
+    else state("조건에 맞는 판단이 없습니다", "status");
+    renderPager(data.page, data.total);
+  });
+  loaded = true;
+  $("stale").replaceChildren();
+  $("fresh").textContent = `마지막 갱신 ${now()}`;
 }
 
 $("hours").onchange = (e) => go({ hours: e.target.value === "24" ? "" : e.target.value });
 $("outcome").onchange = (e) => go({ outcome: e.target.value });
 $("resource").onchange = (e) => go({ resource: e.target.value });
 $("event").onchange = (e) => go({ event: e.target.value });
-$("refresh").onclick = load;
+$("refresh").onclick = () => load();
 let timer;
 $("q").oninput = (e) => {
   clearTimeout(timer);
   timer = setTimeout(() => go({ q: e.target.value.trim() }, true), 300);
 };
-window.onpopstate = load;
+window.onpopstate = () => load();
+every(REFRESH_MS, () => load(true));
 load();

@@ -38,6 +38,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 기동 후 `http://localhost:8080/` 에서 "AI 판단 내역" (`index.html`), 행을 열면 "판단 상세" (`decision.html?id=DEC-…`) 가 열린다.
 `src/main/resources/static/` 의 정적 HTML · CSS · JS 이고 빌드 도구 · 외부 CDN 이 없다. 같은 출처의 조회 API (`/api/v1/aiops/decisions`) 를 읽기만 하며,
 정적 파일도 HTTP Basic 인증 뒤에 있다. 글꼴은 Pretendard Variable · IBM Plex Mono 를 먼저 쓰고 없으면 시스템 글꼴로 폴백한다.
+목록과 진행 중 · 승인 필요 판단의 상세는 탭이 보일 때 30초마다 다시 조회하고, 실패하면 마지막으로 받은 값을 둔 채 경고를 보인다. 헤더의 연결 상태는 마지막 조회 결과를 따른다.
 
 ## API (HTTP Basic, 읽기 전용)
 

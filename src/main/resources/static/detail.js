@@ -1,7 +1,14 @@
-import { h, kst, outcomeTag, durationText, fetchJson } from "./console.js";
+import {
+  h, kst, outcomeTag, durationText, fetchJson, label, now, every, staleNotice, keepFocus, REFRESH_MS,
+  MODE, DECIDED_BY, AI_ERROR, VIOLATION,
+} from "./console.js";
 
 const app = document.getElementById("app");
 const id = new URLSearchParams(location.search).get("id");
+// 결과가 아직 바뀔 수 있는 판단만 자동 갱신한다
+const LIVE = new Set(["IN_PROGRESS", "PENDING_APPROVAL"]);
+let live = false;
+let busy = false;
 
 function message(text, role) {
   const p = h("div", "empty-page", text, { role });
@@ -85,8 +92,19 @@ function policyCard(d) {
   const pct = a ? `${Math.round((a.confidence <= 1 ? a.confidence * 100 : a.confidence))}%` : "—";
   const v = d.policy.violations;
   const viol = v.length ? h("ul", "viol") : h("p", "none", "위반 없음");
-  if (v.length) viol.append(...v.map((x) => h("li", null, x)));
-  return card("정책 검사", kv([["조치 수준", a?.level ?? "—"], ["조치 유형", a?.type ?? "—"], ["신뢰도", pct]]), viol);
+  for (const code of v) {
+    const li = h("li", null, label(VIOLATION, code));
+    if (VIOLATION[code]) li.append(h("span", "code", code));
+    viol.append(li);
+  }
+  const kids = [kv([["조치 수준", a?.level ?? "—"], ["조치 유형", a?.type ?? "—"], ["신뢰도", pct]])];
+  const params = Object.entries(a?.params ?? {});
+  if (params.length) {
+    const sec = h("div", "params");
+    sec.append(h("p", "hint", "조치 인자"), kv(params.map(([k, x]) => [k, x == null ? "—" : typeof x === "object" ? JSON.stringify(x) : String(x)])));
+    kids.push(sec);
+  }
+  return card("정책 검사", ...kids, viol);
 }
 
 function transcriptCard(list) {
@@ -109,12 +127,34 @@ function render(d) {
   const crumb = h("div", "crumb");
   const l = h("div", "crumb-l");
   l.append(h("a", null, "‹  판단 내역", { href: "index.html" }), h("span", "sep", "/"), h("span", "mono", d.id));
-  crumb.append(l, h("span", "at", `${at.date} ${at.time} KST`));
+  const r = h("div", "crumb-r");
+  r.append(h("span", "fresh", `마지막 갱신 ${now()}${live ? " · 30초마다 자동 갱신" : ""}`), h("span", "at", `${at.date} ${at.time} KST`));
+  crumb.append(l, r);
 
   const tb = h("div", "title-block");
   const tl = h("div");
   tl.append(h("h1", null, d.eventTitle), h("p", null, `${d.resource}  ·  ${d.region}  ·  ${d.id}`));
+  const meta = [["대상", d.target], ["모드", d.mode && label(MODE, d.mode)], ["판단 주체", d.decidedBy && label(DECIDED_BY, d.decidedBy)]]
+    .filter(([, x]) => x);
+  if (meta.length) {
+    const dl = h("dl", "meta");
+    for (const [k, x] of meta) {
+      const item = h("div");
+      item.append(h("dt", null, k), h("dd", null, x));
+      dl.append(item);
+    }
+    tl.append(dl);
+  }
   tb.append(tl, outcomeTag(d.outcome));
+
+  const errors = [];
+  if (d.aiError) errors.push(["AI 오류", AI_ERROR[d.aiError] ? `${AI_ERROR[d.aiError]} (${d.aiError})` : d.aiError]);
+  if (d.execution?.error) errors.push(["실행 오류", d.execution.error]);
+  const notices = errors.map(([k, x]) => {
+    const n = h("div", "notice danger");
+    n.append(h("strong", null, k), h("span", null, x));
+    return n;
+  });
 
   const sum = h("section", "summary");
   sum.append(h("span", "k", "AI 판단"), h("span", "t", d.decisionTitle), h("span", "s", d.summary));
@@ -135,15 +175,26 @@ function render(d) {
 
   const bottom = h("div", "bottom");
   bottom.append(h("a", "btn", "‹  내역으로", { href: "index.html" }));
-  app.replaceChildren(crumb, tb, sum, cols, bottom);
+  const wasOpen = app.querySelector("details")?.open;
+  keepFocus(app, () => app.replaceChildren(crumb, tb, sum, ...notices, cols, bottom));
+  if (wasOpen) app.querySelector("details").open = true;
 }
 
-async function load() {
+// silent: 자동 갱신. 실패하면 화면을 그대로 두고 경고만 보인다.
+async function load(silent = false) {
   if (!id) return message("판단을 찾을 수 없습니다", "alert");
+  if (busy) return;
+  busy = true;
   try {
-    render(await fetchJson(`/api/v1/aiops/decisions/${encodeURIComponent(id)}`));
+    const d = await fetchJson(`/api/v1/aiops/decisions/${encodeURIComponent(id)}`);
+    live = LIVE.has(d.outcome);
+    render(d);
   } catch (e) {
-    message(e.status === 404 ? "판단을 찾을 수 없습니다" : e.message, "alert");
+    if (!silent) message(e.status === 404 ? "판단을 찾을 수 없습니다" : e.message, "alert");
+    else if (!app.querySelector(".notice.warning")) app.querySelector(".crumb")?.after(staleNotice());
+  } finally {
+    busy = false;
   }
 }
+every(REFRESH_MS, () => { if (live) load(true); });
 load();
