@@ -12,7 +12,7 @@
     <span class="mark">00</span>
     <span class="wordmark"><span class="wm1">00sUltimate</span><span class="wm2">/</span><span class="wm3">AI Core</span><span class="wm4">판단 내역</span></span>
   </a>
-  <div class="ctx"><span>AWS · ap-northeast-2</span><span class="chip">읽기 전용</span></div>
+  <div class="ctx"><span class="region">AWS · ap-northeast-2</span><span class="conn" id="conn" data-state="checking" role="status">확인 중</span><span class="chip">읽기 전용</span></div>
 </header>
 <main class="main">
   <div class="page-heading">
@@ -31,12 +31,16 @@
     </div>
   </div>
 
+  <div id="stale" class="slot"></div>
+
   <section class="cards" aria-label="집계">
     <div class="metric"><span class="m-label">전체 판단</span><span class="m-value" id="m-total">–</span><span class="m-note" id="n-total">&nbsp;</span></div>
     <div class="metric"><span class="m-label">실행 성공</span><span class="m-value" id="m-executed" style="color:#087e72">–</span><span class="m-note">조치 완료</span></div>
     <div class="metric"><span class="m-label">조치 없음</span><span class="m-value" id="m-noAction" style="color:#536574">–</span><span class="m-note">관측 및 유지</span></div>
     <div class="metric"><span class="m-label">확인 필요</span><span class="m-value" id="m-check" style="color:#986311">–</span><span class="m-note" id="n-check">&nbsp;</span></div>
   </section>
+
+  <section id="alerts" class="alerts slot" aria-label="확인 필요"></section>
 
   <div class="filters">
     <label class="search">
@@ -63,7 +67,7 @@
   <section class="table" aria-label="판단 내역">
     <div class="t-head">
       <div class="t-title"><h2>전체 판단 내역</h2><span class="t-count" id="t-count"></span></div>
-      <span class="t-sort">최신순  ↓</span>
+      <span class="t-right"><span class="fresh" id="fresh"></span><span class="t-sort">최신순  ↓</span></span>
     </div>
     <div class="scroll">
       <div class="grid th"><span>판단 시각 (KST)</span><span>이벤트 / 리소스</span><span>AI 판단 / 근거 요약</span><span>결과</span><span>판단 ID</span><span>처리 시간</span><span></span></div>
