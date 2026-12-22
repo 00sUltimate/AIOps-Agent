@@ -11,7 +11,8 @@ button, select, input { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
 
 /* 전역 헤더 */
-.gh { height: 76px; background: #12232c; padding: 0 38px; display: flex; align-items: center; justify-content: space-between; }
+/* 폭이 모자라면 상태 묶음 (.ctx) 이 다음 줄로 내려간다 */
+.gh { min-height: 76px; background: #12232c; padding: 12px 38px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
 .brand { display: flex; align-items: center; gap: 12px; }
 .mark { width: 34px; height: 34px; border-radius: 8px; background: #0c847a; color: #fff; display: grid; place-items: center; font: 700 18px/25px var(--mono); }
 .wordmark { display: flex; align-items: center; gap: 16px; white-space: nowrap; }
@@ -19,9 +20,11 @@ button, select, input { font: inherit; color: inherit; }
 .wm2 { font-size: 19px; line-height: 26px; color: #5f7a83; }
 .wm3 { font-weight: 600; font-size: 16px; line-height: 22px; color: #d9e9e7; }
 .wm4 { font-weight: 500; font-size: 14px; line-height: 19px; color: #accfca; }
-.ctx { display: flex; align-items: center; gap: 14px; font-weight: 500; font-size: 13px; line-height: 18px; color: #b9cbce; }
+.ctx { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-weight: 500; font-size: 13px; line-height: 18px; color: #b9cbce; }
 .chip { white-space: nowrap; height: 30px; padding: 8px; border-radius: 6px; background: #233e45; display: flex; align-items: center; gap: 5px; font-weight: 500; font-size: 12px; line-height: 17px; color: #d8e9e4; }
 .chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #8fb5ad; }
+.chip.mode { background: #1b3a3f; color: #e6f3f0; }
+.chip.mode::before { display: none; }
 /* 연결 상태: 마지막 조회 결과. 점 색과 글자를 함께 바꾼다 */
 .conn { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .conn::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #8fb5ad; }
@@ -204,21 +207,100 @@ details summary { cursor: pointer; font-weight: 600; font-size: 14px; line-heigh
 @media (max-width: 1099px) {
   .cols { grid-template-columns: minmax(0, 1fr); }
   .main { padding-left: 20px; padding-right: 20px; }
-  .gh { padding: 0 20px; }
+  .gh { padding: 12px 20px; }
 }
 /* 좁은 화면: 새로 넣은 요소 (연결 상태 · 갱신 시각 · 배너 · 메타 줄) 가 넘치지 않게 줄을 바꾼다 */
 @media (max-width: 600px) {
   .wm2, .wm3, .wm4, .region { display: none; }
-  .gh { padding: 0 16px; gap: 12px; }
+  .gh { padding: 12px 16px; }
   .brand { gap: 10px; min-width: 0; }
   .wm1 { font-size: 17px; }
-  .ctx { gap: 8px; flex: none; }
+  .ctx { gap: 8px; }
   .t-head { height: auto; min-height: 58px; padding: 12px 20px; flex-wrap: wrap; gap: 4px 12px; }
   .al-row { flex-wrap: wrap; row-gap: 6px; }
   .al-at { margin-left: auto; }
   .al-body { order: 3; flex-basis: 100%; }
   .crumb { height: auto; flex-wrap: wrap; gap: 4px 12px; }
   .crumb-r { flex-wrap: wrap; gap: 2px 12px; }
+  /* 헤더가 여러 줄이 되므로 제목 머리의 고정 높이를 풀어 겹치지 않게 한다 */
+  .page-heading { height: auto; flex-wrap: wrap; gap: 12px; }
 }
+/* 작은 태그 (규칙 · 상태 요약) */
+.tag.sm { padding: 4px 7px; border-radius: 6px; font: 500 12px/16px var(--sans); }
+
+/* 규칙 결과 한 줄: 이름 · 값/임계 · 심각도/초과 여부 */
+.rule { padding: 9px 12px; border-radius: 7px; background: #f7f9fa; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; }
+.rule.hot { background: #fff6f5; box-shadow: inset 3px 0 0 #d4483f; }
+.r-name { display: flex; flex-direction: column; min-width: 0; }
+.r-title { font-weight: 600; font-size: 14px; line-height: 19px; overflow-wrap: anywhere; }
+.r-code { font: 400 11px/15px var(--mono); color: var(--faint); overflow-wrap: anywhere; }
+.r-val { display: flex; flex-direction: column; align-items: flex-end; }
+.r-v { font: 700 18px/24px var(--mono); }
+.rule.hot .r-v { color: #900b09; }
+.r-th { font: 400 12px/16px var(--mono); color: var(--mute); white-space: nowrap; }
+.r-tags { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* 현재 상태 요약 */
+.status-sum { padding: 16px 18px; background: #fff; border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; gap: 12px; }
+.st-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.st-head h2 { margin: 0; font-weight: 700; font-size: 16px; line-height: 22px; }
+.st-link { margin-left: auto; font-weight: 600; font-size: 14px; line-height: 19px; color: var(--teal); }
+.st-grid { align-items: start; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+.st-grid > .notice, .st-grid > .none { grid-column: 1 / -1; }
+.st-card { padding: 12px; border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.st-card.stale { border-color: #e8cf7a; }
+.st-card-h { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 8px; }
+.st-name { flex: 1 1 160px; display: flex; flex-direction: column; min-width: 0; }
+.st-target { margin: 0; font: 600 14px/19px var(--mono); overflow-wrap: anywhere; }
+.notice .btn.sm, .btn.sm { height: 30px; min-width: 0; padding: 0 10px; font-size: 13px; }
+
+/* 판단 전후 지표 차트 */
+.charts { align-items: start; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+.chart { margin: 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.chart figcaption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 14px; line-height: 19px; }
+.chart svg { display: block; width: 100%; height: auto; margin-top: 6px; }
+.c-grid { stroke: #edf1f4; }
+.c-axis { stroke: #c9d3db; }
+.c-tick { font: 400 10px var(--mono); fill: var(--mute); }
+.c-line { fill: none; stroke: var(--teal); stroke-width: 2; stroke-linejoin: round; }
+.c-dot { fill: var(--teal); }
+.c-th { stroke: #b8741a; stroke-width: 1.2; stroke-dasharray: 6 4; }
+.c-th-label { font: 600 10px var(--sans); fill: #8a5a10; }
+.c-marker { stroke: #536574; stroke-width: 1.2; stroke-dasharray: 2 3; }
+.c-marker-label { font: 600 10px var(--sans); fill: #36454f; }
+/* 선과 겹쳐도 읽히도록 글자에 흰 테두리 */
+.c-tick, .c-th-label, .c-marker-label { paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
+.c-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; line-height: 17px; color: var(--mute); }
+.c-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.c-legend span::before { content: ""; width: 18px; height: 0; border-top: 2px solid var(--teal); }
+.c-legend .lg-th::before { border-top: 1.5px dashed #b8741a; }
+.c-legend .lg-marker::before { width: 0; height: 12px; border-top: 0; border-left: 1.5px dotted #536574; }
+#metrics > .btn.sm { align-self: flex-start; }
+.chart.empty .none { margin-top: 8px; }
+.m-table tr.gap td { color: var(--faint); font-family: var(--sans); }
+.m-tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+.m-tables[hidden] { display: none; }
+.m-table { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 7px; }
+.m-table table, .pol-rules { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 18px; }
+.m-table caption { padding: 8px 10px; text-align: left; font-weight: 600; }
+.m-table th, .m-table td, .pol-rules th, .pol-rules td { padding: 6px 10px; border-top: 1px solid var(--line); text-align: left; }
+.m-table th, .pol-rules th { background: #f7f9fa; font-weight: 600; color: var(--mute); white-space: nowrap; }
+.m-table td { font-family: var(--mono); }
+
+/* 정책 화면 */
+.pol-heading { height: auto; }
+.pol-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+.pol-tile { height: auto; min-height: 112px; }
+.pol-sec { margin: 8px 0 0; font-weight: 700; font-size: 19px; line-height: 26px; }
+.pol-targets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 16px; align-items: start; }
+#app:not(.detail) { display: flex; flex-direction: column; gap: 16px; }
+.pol-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 7px; }
+.pol-rules tr:first-child th { border-top: 0; }
+.pol-rules td .r-title, .pol-rules td .r-code { display: block; }
+.mono-cell { font-family: var(--mono); white-space: nowrap; }
+.pol-q td { border-top: 0; padding-top: 0; }
+.pol-q summary { font-size: 13px; }
+.pol-q pre { margin: 6px 0 0; padding: 8px 10px; background: #f7f9fa; border-radius: 6px; font: 400 12px/17px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .card.tight { gap: 6px; }
 .card.tight.kvc { gap: 7px; }

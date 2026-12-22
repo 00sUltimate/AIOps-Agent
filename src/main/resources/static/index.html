@@ -12,7 +12,7 @@
     <span class="mark">00</span>
     <span class="wordmark"><span class="wm1">00sUltimate</span><span class="wm2">/</span><span class="wm3">AI Core</span><span class="wm4">판단 내역</span></span>
   </a>
-  <div class="ctx"><span class="region">AWS · ap-northeast-2</span><span class="conn" id="conn" data-state="checking" role="status">확인 중</span><span class="chip">읽기 전용</span></div>
+  <div class="ctx"><span class="region">AWS · ap-northeast-2</span><span class="conn" id="conn" data-state="checking" role="status">확인 중</span><span class="chip mode" id="mode">모드 확인 중</span><span class="chip">읽기 전용</span></div>
 </header>
 <main class="main">
   <div class="page-heading">
@@ -32,6 +32,16 @@
   </div>
 
   <div id="stale" class="slot"></div>
+
+  <section class="status-sum" aria-labelledby="st-h">
+    <div class="st-head">
+      <h2 id="st-h" tabindex="-1">현재 상태</h2>
+      <span class="fresh" id="st-at"></span>
+      <a class="st-link" href="policy.html">정책 보기 ›</a>
+    </div>
+    <div id="st-warn" class="slot"></div>
+    <div id="st-body" class="st-grid"><p class="none" role="status">불러오는 중…</p></div>
+  </section>
 
   <section class="cards" aria-label="집계">
     <div class="metric"><span class="m-label">전체 판단</span><span class="m-value" id="m-total">–</span><span class="m-note" id="n-total">&nbsp;</span></div>

@@ -78,9 +78,10 @@ export function staleNotice() {
   return h("div", "notice warning", "새로 받지 못했습니다. 마지막으로 받은 값을 표시하고 있습니다.", { role: "alert" });
 }
 
-// 다시 그린 뒤 같은 대상으로 포커스를 되돌린다. 링크는 href, summary 는 종류, 버튼은 글자로 같은 대상을 찾는다.
-const focusKey = (e) => [e.closest("[id]")?.id, e.tagName,
-  e.getAttribute("href") ?? (e.tagName === "SUMMARY" ? "" : e.getAttribute("aria-label") ?? e.textContent)].join("|");
+// 다시 그린 뒤 같은 대상으로 포커스를 되돌린다. 자기 id 가 있으면 id (누르면 글자가 바뀌는 버튼),
+// 링크는 href, summary 는 종류, 그 밖의 버튼은 글자로 같은 대상을 찾는다.
+const focusKey = (e) => (e.id ? `#${e.id}` : [e.closest("[id]")?.id, e.tagName,
+  e.getAttribute("href") ?? (e.tagName === "SUMMARY" ? "" : e.getAttribute("aria-label") ?? e.textContent)].join("|"));
 
 export function keepFocus(root, redraw) {
   const a = document.activeElement;
@@ -134,4 +135,81 @@ async function request(url, signal, conn) {
     throw err;
   }
   return res.json();
+}
+
+// --- 지표 · 규칙 표기 (상태 요약 · 트리거 · 차트 · 정책 화면 공통) ---
+
+// 심각도는 규칙의 고정 속성이라 색을 쓰지 않는다 (색은 현재 초과 여부에만)
+export const SEVERITY = { WARNING: "경고", CRITICAL: "심각" };
+export const EVENT_STATUS = { OPEN: "열림", DECIDED: "판단됨", CLOSED: "닫힘", SUPPRESSED: "억제됨" };
+
+export function severityTag(s) {
+  return h("span", "tag sm neutral", `심각도 ${label(SEVERITY, s) ?? "—"}`);
+}
+
+const num = (v, digits) => String(Number(v.toFixed(digits)));
+
+// PERCENT 는 비율 (0.89 = 89%), SECONDS 는 1초 미만이면 ms. 모르는 단위는 숫자 뒤에 원문을 붙인다.
+export function fmtValue(v, unit) {
+  if (v == null || !Number.isFinite(v)) return "—";
+  switch (unit) {
+    case "PERCENT": return `${num(v * 100, 1)}%`;
+    // 반올림해 1000ms 가 되는 값 (0.9996) 은 초로 쓴다
+    case "SECONDS": return Math.abs(Math.round(v * 1000)) < 1000 ? `${num(v * 1000, 0)}ms` : `${num(v, 2)}초`;
+    case "COUNT": return num(v, 2);
+    default: return unit ? `${num(v, 3)} ${unit}` : num(v, 3);
+  }
+}
+
+// 규칙 결과 한 줄: 이름 · 현재 값 · 임계 · 심각도 · 초과 여부 (색 + 글자)
+export function ruleRow(r) {
+  const row = h("div", r.breached ? "rule hot" : "rule");
+  const name = h("div", "r-name");
+  name.append(h("span", "r-title", r.title ?? r.name), h("span", "r-code", r.name));
+  const val = h("div", "r-val");
+  val.append(h("span", "r-v", fmtValue(r.value, r.unit)), h("span", "r-th", `임계 ${fmtValue(r.threshold, r.unit)}`));
+  const tags = h("div", "r-tags");
+  // 값을 모르면 정상이라고 하지 않는다 (값이 없어도 초과로 판정된 경우는 초과로 보인다)
+  const state = r.breached ? "임계 초과" : r.value == null ? "값 없음" : "정상";
+  tags.append(severityTag(r.severity), h("span", `tag sm ${r.breached ? "danger" : "neutral"}`, state));
+  row.append(name, val, tags);
+  return row;
+}
+
+// ISO-8601 기간 (PT15M · P1DT2H) 을 "15분" 처럼. 읽지 못하면 원문.
+export function durationIso(s) {
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(s ?? "");
+  if (!m || s === "P" || s.endsWith("T")) return s ?? "—";
+  const parts = [[m[1], "일"], [m[2], "시간"], [m[3], "분"], [m[4], "초"]].filter(([v]) => v && Number(v)).map(([v, u]) => `${Number(v)}${u}`);
+  return parts.length ? parts.join(" ") : "0초";
+}
+
+// 헤더의 실행 모드. failed 면 "확인 실패".
+export function setMode(mode, failed = false) {
+  const el = document.getElementById("mode");
+  if (el) el.textContent = failed ? "모드 확인 실패" : `모드 ${label(MODE, mode) ?? "—"}`;
+}
+
+// 상태 요약이 없는 화면은 모드만 위해 한 번 부른다. 연결 상태는 본 조회만 따른다.
+export async function loadMode() {
+  try {
+    setMode((await fetchJson("/api/v1/aiops/status", undefined, false)).mode);
+  } catch {
+    setMode(null, true);
+  }
+}
+
+// Prometheus 는 값이 없는 시점을 응답에서 빼므로, 이웃한 점의 간격이 step 보다 크면 그 사이를 공백 한 점으로 채운다.
+// 1.5 배 기준: 샘플 시각이 조금 흔들려도 공백으로 보지 않게 한다.
+export function withGaps(points, step) {
+  const out = [];
+  for (const [i, p] of points.entries()) {
+    const prev = points[i - 1];
+    if (prev && step > 0 && p[0] - prev[0] > step * 1.5) {
+      const count = Math.round((p[0] - prev[0]) / step) - 1;
+      out.push([prev[0] + step, null, { to: p[0] - step, count }]);
+    }
+    out.push(p);
+  }
+  return out;
 }
