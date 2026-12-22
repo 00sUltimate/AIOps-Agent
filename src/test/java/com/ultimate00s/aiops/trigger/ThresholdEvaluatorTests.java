@@ -76,4 +76,12 @@ class ThresholdEvaluatorTests {
         assertThat(e.allEmpty()).isTrue();
         assertThat(e.passed()).isFalse();
     }
+
+    @Test
+    void valueEqualToThresholdIsNotBreached() {
+        Evaluation e = eval(Map.of("a", 10.0), Map.of("a", rule("a", 10, 1.0, Severity.CRITICAL)));
+        assertThat(e.results()).singleElement().extracting(r -> r.breached()).isEqualTo(false);
+        assertThat(e.passed()).isFalse();
+        assertThat(e.title()).isNull();
+    }
 }

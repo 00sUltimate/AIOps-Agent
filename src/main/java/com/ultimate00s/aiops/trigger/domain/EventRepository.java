@@ -2,6 +2,7 @@ package com.ultimate00s.aiops.trigger.domain;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.dao.DuplicateKeyException;
 
 public interface EventRepository {
@@ -19,4 +20,6 @@ public interface EventRepository {
     long closeStaleOpen(String target, Instant before, Instant at);
 
     void close(String id, Instant at);
+
+    Optional<IncidentEvent> findById(String id);
 }
