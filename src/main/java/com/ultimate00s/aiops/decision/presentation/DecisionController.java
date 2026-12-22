@@ -1,8 +1,9 @@
 package com.ultimate00s.aiops.decision.presentation;
 
 import com.ultimate00s.aiops.decision.application.DecisionQueryService;
+import com.ultimate00s.aiops.decision.application.DecisionQueryService.DecisionDetail;
 import com.ultimate00s.aiops.decision.application.DecisionQueryService.DecisionList;
-import com.ultimate00s.aiops.decision.domain.Decision;
+import com.ultimate00s.aiops.decision.application.DecisionQueryService.MetricsRange;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,7 +36,12 @@ class DecisionController {
     }
 
     @GetMapping("/{id}")
-    Decision get(@PathVariable String id) {
-        return service.get(id);
+    DecisionDetail get(@PathVariable String id) {
+        return service.detail(id);
+    }
+
+    @GetMapping("/{id}/metrics")
+    MetricsRange metrics(@PathVariable String id) throws InterruptedException {
+        return service.metrics(id);
     }
 }

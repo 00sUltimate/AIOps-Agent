@@ -44,10 +44,13 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 | 경로 | 설명 |
 |---|---|
 | `GET /api/v1/aiops/decisions` | 판단 기록 목록 (최신순) + 기간 집계 `summary` · 필터 선택지 `facets` |
-| `GET /api/v1/aiops/decisions/{id}` | 판단 기록 상세. 없으면 404 |
+| `GET /api/v1/aiops/decisions/{id}` | 판단 기록 상세 + 그 판단을 부른 이벤트 `trigger` (`eventId` · `score` · `status` · `openedAt` · 이벤트가 저장한 규칙 결과 `rules`). 이벤트가 없으면 `trigger: null`. 판단이 없으면 404 |
+| `GET /api/v1/aiops/decisions/{id}/metrics` | 판단 대상의 정책 규칙 PromQL 을 `query_range` 로 조회한 시계열. 창은 판단 30분 전 ~ 15분 뒤 (현재 시각까지), 60초 간격. `points` 는 `[epochSec, 값 또는 null]` (NaN · ±Inf 는 null). 규칙이 없는 대상은 `series: []`. 판단이 없으면 404, Prometheus 조회 실패는 502 |
+| `GET /api/v1/aiops/status` | 실행 모드와 대상별 규칙의 현재 값 (요청 시점 instant 조회). 한 규칙의 조회 실패는 그 규칙 `value: null` · 그 대상 `stale: true` 로 표시하고 200. 이벤트 · 판단 · AI 호출을 만들지 않는다 |
+| `GET /api/v1/aiops/policy` | `aiops.policy` 설정 (AI 호출 상한 · 최소 신뢰도 · 활성 판단 창 · 검증 지연 · 대상별 규칙). 기간은 ISO-8601 (`PT15M`). 접속 정보 · 비밀값은 내리지 않는다 |
 
 목록 쿼리 (모두 선택): `hours` (1~720, 기본 24), `outcome` (enum 또는 `NEEDS_CHECK`), `resource`, `event` (정확히 일치), `q` (id · 이벤트 · 판단 · 근거 부분 일치), `page` (1부터), `size` (1~100, 기본 8).
-`summary` · `facets` 는 `hours` 만 따르고 다른 필터와 무관하다. 에러는 ProblemDetail + `code` (`ERR_VALIDATION` 400 · `ERR_UNAUTHORIZED` 401 · `ERR_DECISION_NOT_FOUND` 404).
+`summary` · `facets` 는 `hours` 만 따르고 다른 필터와 무관하다. 에러는 ProblemDetail + `code` (`ERR_VALIDATION` 400 · `ERR_UNAUTHORIZED` 401 · `ERR_DECISION_NOT_FOUND` 404 · `ERR_METRICS_UNAVAILABLE` 502).
 기동 시 `aiops_decisions.decidedAt` 내림차순 인덱스를 만든다.
 
 ## 트리거 (Alertmanager 웹훅)

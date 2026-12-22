@@ -32,20 +32,26 @@ public class ThresholdEvaluator {
         boolean criticalBreached = false;
         for (var entry : rules.entrySet()) {
             Rule rule = entry.getValue();
-            OptionalDouble value = metrics.query(rule.promql());
-            boolean breached = value.isPresent() && value.getAsDouble() > rule.threshold();
-            results.add(new RuleResult(entry.getKey(), rule.title(), value.isPresent() ? value.getAsDouble() : null,
-                    rule.threshold(), rule.severity(), rule.unit(), breached));
+            RuleResult result = evaluate(entry.getKey(), rule);
+            results.add(result);
             // 임계값 0 인 규칙은 비율을 정의할 수 없어 점수에서 뺀다 (critical 판정에는 쓰인다).
-            if (value.isPresent() && rule.threshold() > 0) {
-                score += rule.weight() * Math.max(0, (value.getAsDouble() - rule.threshold()) / rule.threshold());
+            if (result.value() != null && rule.threshold() > 0) {
+                score += rule.weight() * Math.max(0, (result.value() - rule.threshold()) / rule.threshold());
             }
-            criticalBreached |= breached && rule.severity() == Severity.CRITICAL;
+            criticalBreached |= result.breached() && rule.severity() == Severity.CRITICAL;
         }
         boolean allEmpty = results.stream().allMatch(r -> r.value() == null);
         String title = results.stream().filter(RuleResult::breached)
                 .max(Comparator.comparingDouble(r -> (r.value() - r.threshold()) / (r.threshold() > 0 ? r.threshold() : 1)))
                 .map(RuleResult::title).orElse(null);
         return new Evaluation(List.copyOf(results), score, score >= PASS_SCORE || criticalBreached, allEmpty, title);
+    }
+
+    /** 규칙 하나를 지금 시점으로 조회한다. 조회 실패는 예외로 전파한다. */
+    public RuleResult evaluate(String name, Rule rule) {
+        OptionalDouble value = metrics.query(rule.promql());
+        boolean breached = value.isPresent() && value.getAsDouble() > rule.threshold();
+        return new RuleResult(name, rule.title(), value.isPresent() ? value.getAsDouble() : null, rule.threshold(),
+                rule.severity(), rule.unit(), breached);
     }
 }

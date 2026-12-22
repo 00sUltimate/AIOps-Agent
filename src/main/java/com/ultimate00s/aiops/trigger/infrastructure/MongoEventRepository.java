@@ -9,6 +9,7 @@ import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Status;
 import com.ultimate00s.aiops.trigger.domain.RuleResult;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
@@ -54,5 +55,10 @@ class MongoEventRepository implements EventRepository {
     public void close(String id, Instant at) {
         mongo.updateFirst(Query.query(where("_id").is(id)),
                 new Update().set("status", Status.CLOSED).set("closedAt", at), IncidentEvent.class);
+    }
+
+    @Override
+    public Optional<IncidentEvent> findById(String id) {
+        return Optional.ofNullable(mongo.findById(id, IncidentEvent.class));
     }
 }
