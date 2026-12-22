@@ -95,6 +95,15 @@ class AlertWebhookTests {
                 .content(body("firing", target)));
     }
 
+    ResultActions send(String json) throws Exception {
+        return mvc.perform(post(URL).header("Authorization", AUTH).contentType(MediaType.APPLICATION_JSON)
+                .content(json));
+    }
+
+    static String alert(String labels) {
+        return "{\"status\":\"firing\",\"labels\":{" + labels + "}}";
+    }
+
     List<IncidentEvent> events() {
         return mongo.findAll(IncidentEvent.class);
     }
@@ -301,6 +310,41 @@ class AlertWebhookTests {
         assertThat(events()).isEmpty();
         assertThat(metrics.queried).isEmpty();
         assertThat(handler.handled).isEmpty();
+    }
+
+    @Test
+    void alertWithoutTargetLabelIsIgnored() throws Exception {
+        set("cpu_high", 1.5);
+        send("{\"alerts\":[" + alert("\"alertname\":\"x\"") + "]}").andExpect(status().isAccepted());
+        assertThat(events()).isEmpty();
+        assertThat(handler.handled).isEmpty();
+    }
+
+    @Test
+    void legacyAiopsTargetLabelIsIgnored() throws Exception {
+        set("cpu_high", 1.5);
+        send("{\"alerts\":[" + alert("\"aiops_target\":\"" + WAS + "\"") + "]}").andExpect(status().isAccepted());
+        assertThat(events()).isEmpty();
+        assertThat(handler.handled).isEmpty();
+    }
+
+    @Test
+    void notifyOnlyAlertIsIgnoredEvenForKnownTarget() throws Exception {
+        set("cpu_high", 1.5);
+        send("{\"alerts\":[" + alert("\"target\":\"" + WAS + "\",\"notify_only\":\"true\"") + "]}")
+                .andExpect(status().isAccepted());
+        assertThat(events()).isEmpty();
+        assertThat(metrics.queried).isEmpty();
+        assertThat(handler.handled).isEmpty();
+    }
+
+    @Test
+    void mixedPayloadHandlesOnlyRegularAlert() throws Exception {
+        set("cpu_high", 1.5);
+        send("{\"alerts\":[" + alert("\"target\":\"postgres:main\",\"notify_only\":\"true\"") + ","
+                + alert("\"target\":\"" + WAS + "\"") + "]}").andExpect(status().isAccepted());
+        assertThat(events()).singleElement().extracting(IncidentEvent::target).isEqualTo(WAS);
+        assertThat(handler.handled).hasSize(1);
     }
 
     @Test
