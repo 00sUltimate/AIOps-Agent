@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.ultimate00s.aiops.agent.AgentFakes.FakeCloud;
 import com.ultimate00s.aiops.agent.AgentFakes.FakeLlm;
 import com.ultimate00s.aiops.agent.AgentFakes.FakeMetrics;
+import com.ultimate00s.aiops.agent.cloud.CloudGateway.AsgInstance;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway.AsgState;
 import com.ultimate00s.aiops.agent.policy.PolicyValidator;
 import com.ultimate00s.aiops.config.AiopsProperties;
@@ -156,6 +157,36 @@ class DataTierScalingTests {
         Decision d = onlyDecision();
         assertThat(d.outcome()).isEqualTo(Outcome.POLICY_BLOCKED);
         assertThat(d.policy().violations()).containsExactly(PolicyValidator.ASG_NOT_ALLOWED);
+        assertThat(cloud.executions).isEmpty();
+    }
+
+    @Test
+    void scaleInUnderOverloadIsRejected() throws Exception {
+        cloud.asgs.put("asg-pg", new AsgState("asg-pg", 0, 1, 1, List.of()));
+        propose("asg-pg", 0);
+        fire("postgres:main", "conn_high", 0.95);
+
+        Decision d = onlyDecision();
+        assertThat(d.outcome()).isEqualTo(Outcome.POLICY_BLOCKED);
+        assertThat(d.policy().violations()).containsExactly(PolicyValidator.SCALE_IN_NOT_ALLOWED);
+        assertThat(cloud.executions).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"ecs:was-api, error_5xx, asg-pg, POLICY_BLOCKED", "ecs:was-api, error_5xx, asg-free, DRY_RUN",
+            "redis:main, cpu_high, asg-pg, POLICY_BLOCKED", "redis:main, cpu_high, asg-redis, DRY_RUN"})
+    void asgMemberRebootOnlyByOwner(String target, String rule, String asg, Outcome outcome) throws Exception {
+        cloud.asgs.put(asg, new AsgState(asg, 0, 1, 1, List.of(new AsgInstance("i-node", "InService", "Healthy"))));
+        llm.submit("""
+                {"diagnosis":"DB_BOTTLENECK","action":"EC2_REBOOT","params":{"instanceId":"i-node"},
+                 "decisionTitle":"t","reasonSummary":"r","summary":"s","confidence":0.9}
+                """);
+        fire(target, rule, 0.95);
+
+        Decision d = onlyDecision();
+        assertThat(d.outcome()).isEqualTo(outcome);
+        assertThat(d.policy().violations()).isEqualTo(outcome == Outcome.DRY_RUN ? List.of()
+                : List.of(PolicyValidator.INSTANCE_NOT_ALLOWED));
         assertThat(cloud.executions).isEmpty();
     }
 

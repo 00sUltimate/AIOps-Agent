@@ -10,6 +10,7 @@ import com.ultimate00s.aiops.agent.AgentFakes;
 import com.ultimate00s.aiops.agent.AgentFakes.FakeCloud;
 import com.ultimate00s.aiops.agent.AgentFakes.FakeLlm;
 import com.ultimate00s.aiops.agent.AgentFakes.FakeMetrics;
+import com.ultimate00s.aiops.agent.cloud.CloudGateway.AsgInstance;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway.AsgState;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway.EcsService;
 import com.ultimate00s.aiops.agent.llm.ChatResponse;
@@ -18,6 +19,8 @@ import com.ultimate00s.aiops.agent.llm.ToolCall;
 import com.ultimate00s.aiops.agent.policy.PolicyValidator;
 import com.ultimate00s.aiops.agent.tool.AgentTools;
 import com.ultimate00s.aiops.config.AiopsProperties;
+import com.ultimate00s.aiops.config.AiopsProperties.Asg;
+import com.ultimate00s.aiops.config.AiopsProperties.Aws;
 import com.ultimate00s.aiops.config.AiopsProperties.Llm;
 import com.ultimate00s.aiops.decision.domain.Decision;
 import com.ultimate00s.aiops.decision.domain.Decision.DecidedBy;
@@ -313,6 +316,46 @@ class AgentIncidentHandlerTests {
         assertThat(cloud.executions).isEmpty();
         assertThat(d.outcome()).isEqualTo(Outcome.POLICY_BLOCKED);
         assertThat(d.policy().violations()).containsExactly(PolicyValidator.DEPLOYMENT_IN_PROGRESS);
+    }
+
+    /** 판단 직후 검사와 실행 직전 재검사 사이 (IN_PROGRESS 저장 시점) 에 AWS 상태를 바꾼다. */
+    Decision handleWithChangeBeforeRecheck(AiopsProperties p, String action, String params, Runnable change) {
+        DecisionRepository repo = mock(DecisionRepository.class, AdditionalAnswers.delegatesTo(decisions));
+        doAnswer(inv -> {
+            change.run();
+            return AdditionalAnswers.delegatesTo(decisions).answer(inv);
+        }).when(repo).insert(any());
+        llm.submit(submit(action, params, 0.9));
+        handler(p, repo).handle(openEvent());
+        Decision d = only();
+        assertThat(cloud.executions).isEmpty();
+        assertThat(d.outcome()).isEqualTo(Outcome.POLICY_BLOCKED);
+        assertThat(d.timeline().getLast().detail()).startsWith("실행 직전 재검사");
+        return d;
+    }
+
+    @Test
+    void joiningOtherTargetsAsgBeforeExecutionBlocksReboot() {
+        Aws aws = props.aws();
+        // asg-unlisted 는 redis:main 의 ASG 다.
+        var p = AgentFakes.withAws(props, new Aws(aws.ecs(), aws.targetGroupArn(),
+                new Asg(List.of("asg-a", "asg-unlisted"), 1), aws.rebootableInstanceIds()));
+        cloud.asgs.put("asg-unlisted", new AsgState("asg-unlisted", 0, 1, 0, List.of()));
+
+        Decision d = handleWithChangeBeforeRecheck(p, "EC2_REBOOT", "{\"instanceId\":\"i-ok\"}",
+                () -> cloud.asgs.put("asg-unlisted", new AsgState("asg-unlisted", 0, 1, 1,
+                        List.of(new AsgInstance("i-ok", "InService", "Healthy")))));
+
+        assertThat(d.policy().violations()).containsExactly(PolicyValidator.INSTANCE_NOT_ALLOWED);
+    }
+
+    @Test
+    void capacityGrowthBeforeExecutionTurnsProposalIntoScaleIn() {
+        Decision d = handleWithChangeBeforeRecheck(props, "ASG_SET_DESIRED",
+                "{\"name\":\"asg-a\",\"desiredCapacity\":3}",
+                () -> cloud.asgs.put("asg-a", new AsgState("asg-a", 1, 4, 4, List.of())));
+
+        assertThat(d.policy().violations()).containsExactly(PolicyValidator.SCALE_IN_NOT_ALLOWED);
     }
 
     @Test

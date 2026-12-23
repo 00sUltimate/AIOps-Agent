@@ -24,6 +24,7 @@ public class PolicyValidator {
     public static final String TARGET_NOT_CONFIGURED = "TARGET_NOT_CONFIGURED";
     public static final String DEPLOYMENT_IN_PROGRESS = "DEPLOYMENT_IN_PROGRESS";
     public static final String NOT_SCALE_OUT = "NOT_SCALE_OUT";
+    public static final String SCALE_IN_NOT_ALLOWED = "SCALE_IN_NOT_ALLOWED";
     public static final String OUT_OF_RANGE = "OUT_OF_RANGE";
     public static final String STEP_TOO_LARGE = "STEP_TOO_LARGE";
     public static final String TASK_NOT_IN_SERVICE = "TASK_NOT_IN_SERVICE";
@@ -48,7 +49,8 @@ public class PolicyValidator {
         this.cloud = cloud;
     }
 
-    public Verdict check(SubmittedDecision d) {
+    /** target 은 이벤트 대상 — ASG 조정 · 재부팅은 그 ASG 를 다룰 수 있는 대상에게만 허용한다. */
+    public Verdict check(String target, SubmittedDecision d) {
         ActionType action = d.actionType().orElse(null);
         if (action == null) {
             return new Verdict(ActionType.UNKNOWN_LEVEL, List.of(UNKNOWN_ACTION));
@@ -64,8 +66,9 @@ public class PolicyValidator {
             switch (action) {
                 case ECS_SCALE_OUT -> checkScaleOut(d.intParam("desiredCount"), violations);
                 case ECS_STOP_TASK -> checkStopTask(d.stringParam("taskArn"), violations);
-                case ASG_SET_DESIRED -> checkAsg(d.stringParam("name"), d.intParam("desiredCapacity"), violations);
-                case EC2_REBOOT -> checkReboot(d.stringParam("instanceId"), violations);
+                case ASG_SET_DESIRED ->
+                        checkAsg(target, d.stringParam("name"), d.intParam("desiredCapacity"), violations);
+                case EC2_REBOOT -> checkReboot(target, d.stringParam("instanceId"), violations);
                 case NO_ACTION, PROPOSE_CHANGE -> {
                 }
             }
@@ -108,13 +111,19 @@ public class PolicyValidator {
         }
     }
 
-    private void checkAsg(String name, int desired, List<String> violations) {
+    /** 자기 ASG 가 정해진 대상은 그것만, 나머지 대상은 주인 없는 ASG 만 다룬다. */
+    private boolean ownsAsg(String target, String name) {
+        String asg = props.policy().targets().get(target).asg();
+        return asg == null ? !props.policy().asgOwnedByOther(target, name) : asg.equals(name);
+    }
+
+    private void checkAsg(String target, String name, int desired, List<String> violations) {
         var asg = props.aws().asg();
-        if (asg.names().isEmpty()) {
+        if ("".equals(props.policy().targets().get(target).asg()) || asg.names().isEmpty()) {
             violations.add(TARGET_NOT_CONFIGURED);
             return;
         }
-        if (!asg.names().contains(name)) {
+        if (!asg.names().contains(name) || !ownsAsg(target, name)) {
             violations.add(ASG_NOT_ALLOWED);
             return;
         }
@@ -123,23 +132,28 @@ public class PolicyValidator {
         if (desired < current.minSize() || desired > current.maxSize()) {
             violations.add(OUT_OF_RANGE);
         }
+        if (desired < current.desiredCapacity()) {
+            violations.add(SCALE_IN_NOT_ALLOWED);
+        }
         if (Math.abs(desired - current.desiredCapacity()) > asg.maxStep()) {
             violations.add(STEP_TOO_LARGE);
         }
     }
 
-    private void checkReboot(String instanceId, List<String> violations) {
+    private void checkReboot(String target, String instanceId, List<String> violations) {
         Aws aws = props.aws();
         if (aws.rebootableInstanceIds().isEmpty() && aws.asg().names().isEmpty()) {
             violations.add(TARGET_NOT_CONFIGURED);
             return;
         }
-        if (aws.rebootableInstanceIds().contains(instanceId)) {
-            return;
-        }
-        boolean member = aws.asg().names().stream().anyMatch(n -> cloud.describeAsg(n).instances().stream()
-                .anyMatch(i -> i.instanceId().equals(instanceId)));
-        if (!member) {
+        // 고정 목록에 있어도 ASG 구성원이면 그 ASG 의 주인 검사가 우선한다.
+        boolean allowed = aws.asg().names().stream()
+                .filter(n -> cloud.describeAsg(n).instances().stream()
+                        .anyMatch(i -> i.instanceId().equals(instanceId)))
+                .findFirst()
+                .map(n -> ownsAsg(target, n))
+                .orElseGet(() -> aws.rebootableInstanceIds().contains(instanceId));
+        if (!allowed) {
             violations.add(INSTANCE_NOT_ALLOWED);
         }
     }
