@@ -84,13 +84,12 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 1. 대상의 규칙 PromQL 을 Prometheus 로 조회해 `score = Σ weight·max(0, (값−임계값)/임계값)` 를 계산한다. `score ≥ 1.0` 이거나 `critical` 규칙이 임계값을 넘으면 통과. 모든 지표가 비면 이벤트를 만들지 않는다.
 2. 억제 순서: `alert-only` 대상 → 점수 미달 → 같은 대상 · 같은 종류의 `OPEN` 이벤트 (병합) → 활성 판단 (`IN_PROGRESS` · `PENDING_APPROVAL` 이 `active-decision-window` 안, `SUPPRESSED`/`ACTIVE_DECISION`) → 쿨다운 (`EXECUTED` 판단이 `cooldown` 안, `SUPPRESSED`/`COOLDOWN`) → 조치 없이 끝난 판단 (`SUPPRESSED`/`UNCHANGED_SITUATION`). 과부하 알림의 활성 판단 · 쿨다운은 축소 이벤트에서 나온 판단을 세지 않는다.
    마지막 것은 같은 대상의 직전 AI 판단이 `NO_ACTION` · `DRY_RUN` · `POLICY_BLOCKED` · `EXECUTION_FAILED` 이고, 그 기록의 `decidedAt` (판단이 끝난 시각이 아니라 이벤트를 감지한 시각) 이 `rejudge-suppress-window` (`aiops.policy`, 기본 30분, `0s` 면 끔) 안일 때다. LLM 을 부르지 않은 기본 정책 기록 (상한 도달 · 설정 없음) 과 조치 없이 끝난 다른 종류의 판단은 직전 판단으로 치지 않는다.
-   그 판단 때보다 나빠졌으면 억제하지 않고 다시 판단한다. 나빠짐은 ① 그때 넘지 않았던 규칙이 넘었거나 ② 어느 한 규칙의 점수 몫 (`weight·max(0, (값−임계값)/임계값)`) 이나 ③ 합산 점수가 `기준 + rejudge-score-margin × max(1, 기준)` (`aiops.policy`, 기본 0.1 — 기준이 1 미만이면 +0.1, 1 이상이면 +10%) 을 넘은 것이다. 기준은 이벤트의 `judged` (판단을 시작할 때의 점수 · 넘은 규칙별 몫) 이고 병합으로 바뀌지 않는다. `judged` 가 없는 예전 이벤트는 저장된 `score` · `rules` 로 비교한다.
+   그 판단 때보다 나빠졌으면 억제하지 않고 다시 판단한다. 나빠짐은 ① 그때 넘지 않았던 규칙이 넘었거나 ② 어느 한 규칙의 점수 몫 (`weight·max(0, (값−임계값)/임계값)`) 이나 ③ 합산 점수가 `기준 + rejudge-score-margin × max(1, 기준)` (`aiops.policy`, 기본 0.1 — 기준이 1 미만이면 +0.1, 1 이상이면 +10%) 을 넘었거나 ④ WAS 과부하에서 그때는 태스크가 최대치에 닿지 않았는데 지금은 닿은 것이다 (`ECS_SET_MAX` 를 허용하는 태스크 상태와 같다. ECS 가 설정되지 않았거나 조회에 실패하면 닿지 않은 것으로 본다). 기준은 이벤트의 `judged` (판단을 시작할 때의 점수 · 넘은 규칙별 몫 · 최대치 도달 여부 `atMax`) 이고 병합으로 바뀌지 않는다. `judged` 가 없는 예전 이벤트는 저장된 `score` · `rules` 로 비교하고, `atMax` 가 없으면 닿지 않았던 것으로 본다.
    억제된 알림은 `aiops_events` 에 `SUPPRESSED` 와 사유로 남고 LLM 을 부르지 않는다.
    재판단 억제의 한계:
    - 비율 지표는 점수에 상한이 있어, 직전 판단 때 이미 약 93% 이상이면 점수만으로는 억제 시간 안에 다시 판단하지 않는다.
    - 모드를 바꾸거나 (`DRY_RUN` → `AUTO`) 설정을 고쳐 재시작해도 이전 기록이 남아 있어, 같은 상황은 억제 시간만큼 판단하지 않는다.
    - 회복 (`resolved`) 은 기록하지 않으므로, 억제 시간 안에 회복했다가 비슷한 수준으로 재발해도 억제된다.
-   - 태스크가 최대치에 닿기 전에 온 첫 알림이 `NO_ACTION` 이나 `NOT_AT_MAX` 차단으로 끝나면, 그 뒤 오토 스케일링이 최대치까지 늘린 상태에서도 점수가 허용 폭 이상 오르지 않는 한 `rejudge-suppress-window` (기본 30분) 동안 재알림이 `UNCHANGED_SITUATION` 으로 억제된다. 그래서 지금은 최대치 조치 (`ECS_SET_MAX`) 가 필요한 시점에 판단이 돌지 않을 수 있다.
 3. 통과하면 `aiops_events` 에 `OPEN` 으로 저장하고 `IncidentHandler` 를 비동기로 한 번 부른다. 대상당 `OPEN` 이벤트는 부분 유니크 인덱스로 하나만 둔다 (기동 시 생성).
 4. 판단이 끝나면 (처리 중 예외가 나도) 이벤트를 `CLOSED` 로 닫는다.
 

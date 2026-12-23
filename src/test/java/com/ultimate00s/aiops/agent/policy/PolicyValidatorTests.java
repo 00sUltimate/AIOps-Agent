@@ -157,6 +157,15 @@ class PolicyValidatorTests {
     }
 
     @Test
+    void atMaxOnlyWhenReadableAndAtCurrentMax() {
+        assertThat(validator().atMax(TARGET)).isTrue();
+        cloud.scaling = new EcsScaling(1, 4);
+        assertThat(validator().atMax(TARGET)).isFalse();
+        cloud.readFailure = new IllegalStateException("AWS down");
+        assertThat(validator().atMax(TARGET)).isFalse();
+    }
+
+    @Test
     void stopTaskNeedsMoreThanOneRunningTask() {
         for (int running : new int[] {0, 1}) {
             cloud.ecs = new EcsService(2, running, 1, 1, false);
