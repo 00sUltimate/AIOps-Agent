@@ -8,6 +8,7 @@ import com.ultimate00s.aiops.agent.AgentFakes.FakeCloud;
 import com.ultimate00s.aiops.agent.AgentFakes.FakeMetrics;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway.AsgInstance;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway.AsgState;
+import com.ultimate00s.aiops.agent.cloud.CloudGateway.EcsScaling;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway.EcsService;
 import com.ultimate00s.aiops.agent.tool.SubmittedDecision;
 import com.ultimate00s.aiops.config.AiopsProperties;
@@ -49,9 +50,9 @@ class PolicyValidatorTests {
         props = AgentFakes.withPolicy(props, new Policy(policy.aiCallsPerHourLimit(), policy.minConfidence(),
                 policy.activeDecisionWindow(), policy.rejudgeSuppressWindow(), policy.rejudgeScoreMargin(),
                 policy.verifyDelay(),
-                Map.of(TARGET, new Target("r", false, null, null, Map.of(), Map.of()),
-                        UNSET_TARGET, new Target("r", false, null, "", Map.of(), Map.of()),
-                        DATA_TARGET, new Target("r", false, null, "asg-data", Map.of(), Map.of("a", rule("a"), "b", rule("b"))))));
+                Map.of(TARGET, new Target("r", false, null, null, null, Map.of(), Map.of()),
+                        UNSET_TARGET, new Target("r", false, null, null, "", Map.of(), Map.of()),
+                        DATA_TARGET, new Target("r", false, null, null, "asg-data", Map.of(), Map.of("a", rule("a"), "b", rule("b"))))));
     }
 
     static Rule rule(String promql) {
@@ -109,28 +110,62 @@ class PolicyValidatorTests {
     }
 
     @Test
-    void scaleOutPassesInsideLimits() {
-        var v = check("ECS_SCALE_OUT", Map.of("desiredCount", 4));
+    void setMaxPassesInsideLimits() {
+        var v = check("ECS_SET_MAX", Map.of("maxCapacity", 4));
         assertThat(v.passed()).isTrue();
         assertThat(v.level()).isEqualTo("L2");
     }
 
     @Test
-    void scaleOutRules() {
-        assertThat(check("ECS_SCALE_OUT", Map.of("desiredCount", 2)).violations()).containsExactly(NOT_SCALE_OUT);
+    void setMaxRules() {
+        assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 2)).violations()).containsExactly(NOT_SCALE_OUT);
         cloud.ecs = new EcsService(5, 5, 0, 1, false);
-        assertThat(check("ECS_SCALE_OUT", Map.of("desiredCount", 7)).violations()).containsExactly(OUT_OF_RANGE);
+        cloud.scaling = new EcsScaling(1, 5);
+        assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 7)).violations()).containsExactly(OUT_OF_RANGE);
         cloud.ecs = new EcsService(2, 2, 0, 1, false);
-        assertThat(check("ECS_SCALE_OUT", Map.of("desiredCount", 5)).violations()).containsExactly(STEP_TOO_LARGE);
+        cloud.scaling = new EcsScaling(1, 2);
+        assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 5)).violations()).containsExactly(STEP_TOO_LARGE);
         cloud.ecs = new EcsService(2, 2, 0, 2, true);
-        assertThat(check("ECS_SCALE_OUT", Map.of("desiredCount", 3)).violations())
+        assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 3)).violations())
                 .containsExactly(DEPLOYMENT_IN_PROGRESS);
+    }
+
+    @Test
+    void setMaxNeedsRunningTasksExactlyAtCurrentMax() {
+        cloud.scaling = new EcsScaling(1, 4);
+        for (int running : new int[] {3, 5}) {
+            cloud.ecs = new EcsService(4, running, 0, 1, false);
+            assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 6)).violations()).containsExactly(NOT_AT_MAX);
+        }
+        cloud.ecs = new EcsService(4, 4, 0, 1, false);
+        assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 6)).passed()).isTrue();
+    }
+
+    @Test
+    void setMaxRejectsPendingTasks() {
+        cloud.ecs = new EcsService(3, 2, 1, 1, false);
+        assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 4)).violations()).containsExactly(TASKS_PENDING);
+    }
+
+    @Test
+    void setMaxWithoutRegisteredScalingTargetIsBlocked() {
+        cloud.scaling = null;
+        assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 4)).violations()).containsExactly(STATE_UNAVAILABLE);
+    }
+
+    @Test
+    void stopTaskNeedsMoreThanOneRunningTask() {
+        for (int running : new int[] {0, 1}) {
+            cloud.ecs = new EcsService(2, running, 1, 1, false);
+            assertThat(check("ECS_STOP_TASK", Map.of("taskArn", "arn:task/1")).violations())
+                    .containsExactly(TOO_FEW_RUNNING_TASKS);
+        }
     }
 
     @Test
     void unreadableStateBlocks() {
         cloud.readFailure = new IllegalStateException("AWS down");
-        assertThat(check("ECS_SCALE_OUT", Map.of("desiredCount", 3)).violations()).containsExactly(STATE_UNAVAILABLE);
+        assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 3)).violations()).containsExactly(STATE_UNAVAILABLE);
     }
 
     // 고정 목록의 인스턴스도 어느 ASG 의 구성원인지 모르면 통과시키지 않는다.
@@ -152,7 +187,7 @@ class PolicyValidatorTests {
     @Test
     void unconfiguredTargetsBlock() {
         props = AgentFakes.withAws(props, new Aws(new Ecs("", "", 1, 6, 2), "", new Asg(List.of(), 1), List.of()));
-        assertThat(check("ECS_SCALE_OUT", Map.of("desiredCount", 3)).violations())
+        assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 3)).violations())
                 .containsExactly(TARGET_NOT_CONFIGURED);
         assertThat(check("ECS_STOP_TASK", Map.of("taskArn", "arn:task/1")).violations())
                 .containsExactly(TARGET_NOT_CONFIGURED);
@@ -211,7 +246,7 @@ class PolicyValidatorTests {
 
     @Test
     void scaleInEventRejectsEveryOtherAction() {
-        assertThat(checkData(Kind.SCALE_IN, 1, "ECS_SCALE_OUT", Map.of("desiredCount", 3)))
+        assertThat(checkData(Kind.SCALE_IN, 1, "ECS_SET_MAX", Map.of("maxCapacity", 3)))
                 .containsExactly(NOT_SCALE_IN);
         assertThat(checkData(Kind.SCALE_IN, 1, "ECS_STOP_TASK", Map.of("taskArn", "arn:task/1")))
                 .containsExactly(NOT_SCALE_IN);

@@ -86,6 +86,7 @@ public class AgentTools {
                 case "query_metrics" -> queryMetrics(args);
                 case "query_logs" -> queryLogs(args);
                 case "describe_ecs_service" -> describeEcsService();
+                case "describe_ecs_scaling" -> describeEcsScaling();
                 case "describe_asg" -> describeAsg(args);
                 case "describe_target_health" -> describeTargetHealth();
                 case "list_recent_decisions" -> listRecentDecisions(args);
@@ -149,6 +150,14 @@ public class AgentTools {
             return error(NOT_CONFIGURED);
         }
         return write(cloud.describeEcsService(ecs.cluster(), ecs.service()));
+    }
+
+    private String describeEcsScaling() {
+        var ecs = props.aws().ecs();
+        if (!ecs.configured()) {
+            return error(NOT_CONFIGURED);
+        }
+        return write(cloud.describeEcsScaling(ecs.cluster(), ecs.service()));
     }
 
     private String describeAsg(JsonNode args) {
@@ -245,6 +254,8 @@ public class AgentTools {
                             "limit", prop("integer", "1~50, 기본 20")), List.of("minutes"))),
             new ToolSpec("describe_ecs_service", "설정된 ECS 서비스의 desired · running · pending 수와 진행 중 배포 여부.",
                     schema(Map.of(), List.of())),
+            new ToolSpec("describe_ecs_scaling", "설정된 ECS 서비스 오토 스케일링의 최소 · 최대 태스크 수.",
+                    schema(Map.of(), List.of())),
             new ToolSpec("describe_asg", "허용 목록 안 Auto Scaling 그룹의 min · max · desired 와 인스턴스 상태.",
                     schema(Map.of("name", prop("string", "ASG 이름 (허용 목록 안)")), List.of("name"))),
             new ToolSpec("describe_target_health", "설정된 ALB 대상 그룹의 대상별 상태.", schema(Map.of(), List.of())),
@@ -253,10 +264,10 @@ public class AgentTools {
             new ToolSpec(SUBMIT_DECISION, "최종 판단을 제출하고 대화를 끝낸다. 반드시 마지막에 한 번 호출한다.",
                     schema(Map.of(
                             "diagnosis", Map.of("type", "string", "enum", SubmittedDecision.DIAGNOSES),
-                            "action", Map.of("type", "string", "enum", List.of("NO_ACTION", "ECS_SCALE_OUT",
+                            "action", Map.of("type", "string", "enum", List.of("NO_ACTION", "ECS_SET_MAX",
                                     "ECS_STOP_TASK", "ASG_SET_DESIRED", "EC2_REBOOT", "PROPOSE_CHANGE")),
                             "params", Map.of("type", "object", "description",
-                                    "ECS_SCALE_OUT {desiredCount} · ECS_STOP_TASK {taskArn} · ASG_SET_DESIRED "
+                                    "ECS_SET_MAX {maxCapacity} · ECS_STOP_TASK {taskArn} · ASG_SET_DESIRED "
                                             + "{name, desiredCapacity} · EC2_REBOOT {instanceId} · PROPOSE_CHANGE "
                                             + "{description} · NO_ACTION {}"),
                             "decisionTitle", prop("string", "판단 한 줄 (한국어, 200자 이하)"),

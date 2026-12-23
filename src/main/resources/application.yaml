@@ -46,6 +46,8 @@ aiops:
         resource: "ECS / WAS"
         alert-only: false
         cooldown: 5m
+        # 최대치를 올린 뒤 오토 스케일링 → 스팟 호스트 기동 → WAS 기동까지 기다린다. active-decision-window 보다 짧아야 한다.
+        verify-delay: 8m
         rules:
           # 서비스 평균 CPU. job 은 Prometheus 수집 설정의 WAS job 이름이다. 비율은 warning 점수로 통과할 수 없어 critical 이다.
           cpu_high:    { title: "WAS CPU 임계치 초과", promql: "avg(process_cpu_usage{job=\"was\"})", threshold: 0.7, weight: 1.0, severity: critical, unit: percent }
@@ -91,8 +93,8 @@ aiops:
     ecs:
       cluster: ${AIOPS_ECS_CLUSTER:}
       service: ${AIOPS_ECS_SERVICE:}
-      min-count: 1
-      max-count: 6
+      min-count: 1                        # 태스크 중지 뒤에도 남아야 하는 실행 중 태스크 수
+      max-count: ${AIOPS_ECS_MAX_COUNT:6} # 오토 스케일링 최대치를 올릴 수 있는 절대 상한
       max-step: 2
     target-group-arn: ${AIOPS_TARGET_GROUP_ARN:}
     asg:

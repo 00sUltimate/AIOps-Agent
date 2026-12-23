@@ -48,8 +48,9 @@ class DecisionAgent {
 
             허용 조치와 권한 등급 (정책 검사가 최종 판정한다 — 범위를 넘는 조치는 실행되지 않는다):
             - NO_ACTION (L1): 조치 없음. params {}
-            - ECS_SCALE_OUT (L2): 설정된 ECS 서비스의 태스크 수 증가. params { "desiredCount": 정수 } — 현재보다 크고 %d~%d, 증가폭 %d 이하, 진행 중 배포가 없어야 한다.
-            - ECS_STOP_TASK (L2): 설정된 서비스의 비정상 태스크 하나 중지. params { "taskArn": 문자열 }
+            - ECS_SET_MAX (L2): 설정된 ECS 서비스 오토 스케일링의 최대 태스크 수 증가. params { "maxCapacity": 정수 } — 현재 최대치보다 크고 %d 이하, 증가폭 %d 이하. 실행 중 태스크 수가 현재 최대치와 같고, 대기 중 태스크와 진행 중 배포가 없어야 한다.
+              태스크 수는 오토 스케일링이 최대치 안에서 스스로 늘리고 줄인다. 최대치에 닿았는데도 부하가 이어질 때만 고르고, 아직 닿지 않았으면 NO_ACTION 으로 기다린다.
+            - ECS_STOP_TASK (L2): 설정된 서비스의 비정상 태스크 하나 중지. params { "taskArn": 문자열 } — 실행 중 태스크가 %d개보다 많아야 한다.
             - ASG_SET_DESIRED (L2): 허용 목록 ASG 의 desired 변경. params { "name": 문자열, "desiredCapacity": 정수 } — 현재보다 크게만 (축소 후보 이벤트는 아래), 기존 min~max 안, 변경폭 %d 이하.
             - EC2_REBOOT (L2): 인스턴스 재부팅. params { "instanceId": 문자열 } — 이 이벤트의 대상이 다루는 ASG 의 구성원, 또는 ASG 에 속하지 않고 고정 재부팅 목록에 있는 인스턴스.
             - PROPOSE_CHANGE (L3): 사람이 승인해야 하는 변경 제안 (실행하지 않음). params { "description": 문자열 }
@@ -146,7 +147,7 @@ class DecisionAgent {
 
     private String systemPrompt() {
         var ecs = props.aws().ecs();
-        return SYSTEM_PROMPT.formatted(ecs.minCount(), ecs.maxCount(), ecs.maxStep(), props.aws().asg().maxStep(),
+        return SYSTEM_PROMPT.formatted(ecs.maxCount(), ecs.maxStep(), ecs.minCount(), props.aws().asg().maxStep(),
                 props.policy().minConfidence());
     }
 

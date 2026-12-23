@@ -38,10 +38,10 @@ class SubmittedDecisionTests {
     @Test
     void rejectsContractViolations() {
         assertThatThrownBy(() -> parse("not json")).isInstanceOf(InvalidOutputException.class);
-        assertThatThrownBy(() -> parse(base("ECS_SCALE_OUT", "{}", ""))).isInstanceOf(InvalidOutputException.class);
-        assertThatThrownBy(() -> parse(base("ECS_SCALE_OUT", "{\"desiredCount\":\"3\"}", "")))
+        assertThatThrownBy(() -> parse(base("ECS_SET_MAX", "{}", ""))).isInstanceOf(InvalidOutputException.class);
+        assertThatThrownBy(() -> parse(base("ECS_SET_MAX", "{\"maxCapacity\":\"3\"}", "")))
                 .isInstanceOf(InvalidOutputException.class);
-        assertThatThrownBy(() -> parse(base("ECS_SCALE_OUT", "{\"desiredCount\":2.5}", "")))
+        assertThatThrownBy(() -> parse(base("ECS_SET_MAX", "{\"maxCapacity\":2.5}", "")))
                 .isInstanceOf(InvalidOutputException.class);
         assertThatThrownBy(() -> parse(base("NO_ACTION", "{}", "").replace("0.8", "1.5")))
                 .isInstanceOf(InvalidOutputException.class);

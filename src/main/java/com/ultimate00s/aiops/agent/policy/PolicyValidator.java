@@ -32,6 +32,9 @@ public class PolicyValidator {
     public static final String EVENT_CLOSED = "EVENT_CLOSED";
     public static final String OUT_OF_RANGE = "OUT_OF_RANGE";
     public static final String STEP_TOO_LARGE = "STEP_TOO_LARGE";
+    public static final String NOT_AT_MAX = "NOT_AT_MAX";
+    public static final String TASKS_PENDING = "TASKS_PENDING";
+    public static final String TOO_FEW_RUNNING_TASKS = "TOO_FEW_RUNNING_TASKS";
     public static final String TASK_NOT_IN_SERVICE = "TASK_NOT_IN_SERVICE";
     public static final String ASG_NOT_ALLOWED = "ASG_NOT_ALLOWED";
     public static final String INSTANCE_NOT_ALLOWED = "INSTANCE_NOT_ALLOWED";
@@ -72,14 +75,15 @@ public class PolicyValidator {
         if (d.confidence() < props.policy().minConfidence()) {
             violations.add(LOW_CONFIDENCE);
         }
-        // 승인 대기 (PROPOSE_CHANGE) 도 막는다 — 급하지 않은 축소가 활성 판단으로 남아 과부하 알림을 억제하지 않게 한다.
+        // 승인 대기 (PROPOSE_CHANGE) 도 막는다 — 활성 판단으로 남아 그동안 이 대상의 축소 알림을 억제한다.
+        // 과부하 알림은 축소 판단에 억제되지 않는다.
         if (kind == Kind.SCALE_IN && action != ActionType.ASG_SET_DESIRED) {
             violations.add(NOT_SCALE_IN);
             return new Verdict(action.level(), List.copyOf(violations));
         }
         try {
             switch (action) {
-                case ECS_SCALE_OUT -> checkScaleOut(d.intParam("desiredCount"), violations);
+                case ECS_SET_MAX -> checkSetMax(d.intParam("maxCapacity"), violations);
                 case ECS_STOP_TASK -> checkStopTask(d.stringParam("taskArn"), violations);
                 case ASG_SET_DESIRED ->
                         checkAsg(target, kind, d.stringParam("name"), d.intParam("desiredCapacity"), violations);
@@ -94,21 +98,29 @@ public class PolicyValidator {
         return new Verdict(action.level(), List.copyOf(violations));
     }
 
-    private void checkScaleOut(int desired, List<String> violations) {
+    private void checkSetMax(int max, List<String> violations) {
         var ecs = props.aws().ecs();
         if (!ecs.configured()) {
             violations.add(TARGET_NOT_CONFIGURED);
             return;
         }
         EcsService current = cloud.describeEcsService(ecs.cluster(), ecs.service());
-        if (desired <= current.desiredCount()) {
+        int currentMax = cloud.describeEcsScaling(ecs.cluster(), ecs.service()).maxCapacity();
+        if (max <= currentMax) {
             violations.add(NOT_SCALE_OUT);
         }
-        if (desired < ecs.minCount() || desired > ecs.maxCount()) {
+        if (max > ecs.maxCount()) {
             violations.add(OUT_OF_RANGE);
         }
-        if (desired - current.desiredCount() > ecs.maxStep()) {
+        if (max - currentMax > ecs.maxStep()) {
             violations.add(STEP_TOO_LARGE);
+        }
+        // 최대치에 닿지 않았거나 뜨는 중인 태스크가 있으면 오토 스케일링이 아직 일하는 중이다.
+        if (current.runningCount() != currentMax) {
+            violations.add(NOT_AT_MAX);
+        }
+        if (current.pendingCount() > 0) {
+            violations.add(TASKS_PENDING);
         }
         if (current.deploymentInProgress()) {
             violations.add(DEPLOYMENT_IN_PROGRESS);
@@ -123,6 +135,9 @@ public class PolicyValidator {
         }
         if (!cloud.listServiceTasks(ecs.cluster(), ecs.service()).contains(taskArn)) {
             violations.add(TASK_NOT_IN_SERVICE);
+        }
+        if (cloud.describeEcsService(ecs.cluster(), ecs.service()).runningCount() <= ecs.minCount()) {
+            violations.add(TOO_FEW_RUNNING_TASKS);
         }
     }
 

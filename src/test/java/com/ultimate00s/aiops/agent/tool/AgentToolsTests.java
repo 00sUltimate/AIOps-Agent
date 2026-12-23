@@ -122,6 +122,7 @@ class AgentToolsTests {
     @Test
     void describesConfiguredTargets() {
         assertThat(tools.execute("describe_ecs_service", "")).contains("\"desiredCount\":2");
+        assertThat(tools.execute("describe_ecs_scaling", "{}")).isEqualTo("{\"minCapacity\":1,\"maxCapacity\":2}");
         assertThat(tools.execute("describe_target_health", "{}")).contains("healthy");
         assertThat(tools.execute("list_recent_decisions", "{}")).isEqualTo("[]");
     }
@@ -132,6 +133,7 @@ class AgentToolsTests {
         AgentTools t = new AgentTools(bare, metrics, cloud, mongo, decisions, json, clock);
         String notConfigured = "{\"error\":\"설정되지 않음\"}";
         assertThat(t.execute("describe_ecs_service", "{}")).isEqualTo(notConfigured);
+        assertThat(t.execute("describe_ecs_scaling", "{}")).isEqualTo(notConfigured);
         assertThat(t.execute("describe_asg", "{\"name\":\"asg-a\"}")).isEqualTo(notConfigured);
         assertThat(t.execute("describe_target_health", "{}")).isEqualTo(notConfigured);
     }

@@ -28,7 +28,8 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 | `AIOPS_LLM_BASE_URL` | 아니오 | 없음 | OpenAI 호환 게이트웨이 (예 `https://gateway.example/v1`) |
 | `AIOPS_LLM_API_KEY` | 아니오 | 없음 | 게이트웨이 API 키 |
 | `AIOPS_LLM_MODEL` | 아니오 | 없음 | 모델 이름. LLM 셋 중 하나라도 비면 기동은 되고 (경고 로그) 모든 판단이 기본 정책 `NO_ACTION` 이 된다 |
-| `AIOPS_ECS_CLUSTER` · `AIOPS_ECS_SERVICE` | 아니오 | 없음 | 스케일 아웃 · 태스크 중지 대상 ECS 서비스. 비면 해당 도구 · 조치가 막힌다 |
+| `AIOPS_ECS_CLUSTER` · `AIOPS_ECS_SERVICE` | 아니오 | 없음 | 오토 스케일링 최대치 조정 · 태스크 중지 대상 ECS 서비스의 이름 (ARN 아님). 비면 해당 도구 · 조치가 막힌다 |
+| `AIOPS_ECS_MAX_COUNT` | 아니오 | `6` | `ECS_SET_MAX` 로 올릴 수 있는 최대 태스크 수의 절대 상한 |
 | `AIOPS_TARGET_GROUP_ARN` | 아니오 | 없음 | `describe_target_health` 대상 그룹 |
 | `AIOPS_ASG_NAMES` | 아니오 | 없음 | 조회 · desired 변경을 허용할 ASG 이름 (쉼표 구분 allowlist). desired 는 늘리기만 허용하고 (예외는 축소 이벤트에서 데이터 계층 ASG 의 1 → 0), 이 목록은 구성원 재부팅 허용 범위도 정한다. 목록의 ASG 가 실제로 없으면 재부팅 제안이 모두 `STATE_UNAVAILABLE` 로 막힌다 |
 | `AIOPS_POSTGRES_ASG_NAME` · `AIOPS_REDIS_ASG_NAME` · `AIOPS_MONGODB_ASG_NAME` | 아니오 | 없음 | 계층별 2번째 노드 ASG 이름. 같은 이름이 `AIOPS_ASG_NAMES` 에도 있어야 하고, 그 ASG 는 그 계층의 이벤트만 조정한다. 두 계층에 같은 이름을 넣으면 기동 실패. **이름을 설정하지 않은 계층의 ASG 는 `AIOPS_ASG_NAMES` 에 넣지 않는다** (주인을 알 수 없어 `ecs:was-api` 이벤트가 조정할 수 있다). 비면 그 계층의 `ASG_SET_DESIRED` 를 `TARGET_NOT_CONFIGURED` 로 막고 경고 로그 · 판단 타임라인에 남긴다 |
@@ -43,7 +44,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 헤더는 실행 모드 (`/status` 의 `mode`) 를 함께 보인다. 연결 상태는 화면의 본 조회 (목록 · 상세 · 정책) 만 따르고, 응답이 10초 안에 없으면 실패로 본다.
 
 - 목록 위 "현재 상태": 대상별 규칙의 현재 값 · 임계 · 초과 여부 (`/status`, 30초마다 갱신). 규칙 조회가 실패한 대상은 "지표 조회 실패", 값이 없으면 "—" 와 "값 없음", alert-only 대상은 "알림만 받음". 조회가 실패해도 목록은 그대로 보이고 경고는 이 영역 안에만 뜬다.
-- "정책 설정" (`policy.html`, 현재 상태의 "정책 보기"): `/policy` 의 공통 설정 · 대상별 쿨다운 · 규칙 (임계 · 가중치 · 심각도, PromQL 은 접힘) · 축소 규칙 (임계) 을 읽기 전용으로 보인다.
+- "정책 설정" (`policy.html`, 현재 상태의 "정책 보기"): `/policy` 의 공통 설정 · 대상별 쿨다운 · 검증 지연 (따로 정한 대상만) · 규칙 (임계 · 가중치 · 심각도, PromQL 은 접힘) · 축소 규칙 (임계) 을 읽기 전용으로 보인다.
 - 판단 상세의 "트리거": 그 판단을 부른 이벤트의 종류 (과부하 · 축소 후보) · 점수 · 상태 · 규칙별 값. 같은 대상 알림이 열린 이벤트에 병합될 때마다 점수 · 규칙 값이 덮어써지므로 마지막으로 갱신된 값이다. `trigger` 가 없으면 카드가 없다.
 - 판단 상세의 "판단 전후 지표": 규칙마다 SVG 선 차트 (임계선 · 판단 시각 마커 · 수집 공백에서 끊김, 스크린리더용 요약). 값이 NaN · ±Inf 인 시점과, 이웃 샘플 간격이 `stepSec` 의 1.5 배를 넘어 응답에서 빠진 구간을 수집 공백으로 보인다 와 "표로 보기". 상세와 따로 불러오며 실패 (502 · 시간 초과) 는 이 카드 안에서만 "다시 시도" 로 보인다. 진행 중 판단은 30초마다 다시 받는다.
 
@@ -78,7 +79,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 3. 통과하면 `aiops_events` 에 `OPEN` 으로 저장하고 `IncidentHandler` 를 비동기로 한 번 부른다. 대상당 `OPEN` 이벤트는 부분 유니크 인덱스로 하나만 둔다 (기동 시 생성).
 4. 판단이 끝나면 (처리 중 예외가 나도) 이벤트를 `CLOSED` 로 닫는다.
 
-데이터 계층 대상 (`postgres:main` · `redis:main` · `mongodb:main`) 의 규칙은 `critical` 이라 임계값을 넘으면 바로 통과한다. `ASG_SET_DESIRED` 로는 그 계층의 2번째 노드 ASG 만 조정한다 (`EC2_REBOOT` 의 ASG 구성원 재부팅도 같은 소유 규칙을 따른다. `ECS_SCALE_OUT` 등 다른 조치와 고정 재부팅 목록은 계층으로 제한하지 않는다). ASG 의 원하는 수를 줄이는 제안은 축소 이벤트에서만 허용한다. 설정 파일 · 명령행 인자의 `aiops.policy` 에 모르는 키가 있으면 기동이 실패한다 (환경 변수로 준 키는 검사하지 않는다).
+데이터 계층 대상 (`postgres:main` · `redis:main` · `mongodb:main`) 의 규칙은 `critical` 이라 임계값을 넘으면 바로 통과한다. `ASG_SET_DESIRED` 로는 그 계층의 2번째 노드 ASG 만 조정한다 (`EC2_REBOOT` 의 ASG 구성원 재부팅도 같은 소유 규칙을 따른다. `ECS_SET_MAX` 등 다른 조치와 고정 재부팅 목록은 계층으로 제한하지 않는다). ASG 의 원하는 수를 줄이는 제안은 축소 이벤트에서만 허용한다. 설정 파일 · 명령행 인자의 `aiops.policy` 에 모르는 키가 있으면 기동이 실패한다 (환경 변수로 준 키는 검사하지 않는다).
 
 | 대상 | 규칙 (임계) | DockerSource 알림 |
 |---|---|---|
@@ -115,15 +116,17 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 이벤트 하나당 판단 기록 (`DEC-yyyyMMdd-NNN`) 하나를 남긴다.
 
 1. 최근 1시간 동안 LLM 을 실제로 부른 판단 (`decidedBy=AI` 이거나 `aiError` 가 있는 것 — 실패한 호출도 센다) 수가 `ai-calls-per-hour-limit` 이상이거나 LLM 설정이 비면 AI 를 부르지 않고 `DEFAULT_POLICY` · `NO_ACTION`.
-2. 멀티턴 tool calling (`POST {base-url}/chat/completions`). 읽기 전용 도구 `query_metrics` · `query_logs` · `describe_ecs_service` · `describe_asg` · `describe_target_health` · `list_recent_decisions` 를 부르다 `submit_decision` 으로 끝낸다.
+2. 멀티턴 tool calling (`POST {base-url}/chat/completions`). 읽기 전용 도구 `query_metrics` · `query_logs` · `describe_ecs_service` · `describe_ecs_scaling` · `describe_asg` · `describe_target_health` · `list_recent_decisions` 를 부르다 `submit_decision` 으로 끝낸다.
    `max-turns` · `total-timeout` 초과는 `TIMEOUT`, HTTP 오류는 `ERROR`, 인자 계약 위반은 `INVALID_OUTPUT` 으로 기록하고 `DEFAULT_POLICY` · `NO_ACTION`.
    LLM 으로 나가는 내용과 저장하는 `transcript` 는 비밀 가림 (`password` · `secret` · `token` · `api key` · `authorization` 값, `Bearer …`, `AKIA…`, URI 의 `user:pass@`) 을 거친다.
-3. 정책 검사 (AI 출력보다 우선): `NO_ACTION` L1 · `ECS_SCALE_OUT` · `ECS_STOP_TASK` · `ASG_SET_DESIRED` · `EC2_REBOOT` L2 · `PROPOSE_CHANGE` L3 (`PENDING_APPROVAL`) · 그 밖 L4 (`UNKNOWN_ACTION`).
-   위반 코드: `LOW_CONFIDENCE` · `TARGET_NOT_CONFIGURED` · `NOT_SCALE_OUT` · `SCALE_IN_NOT_ALLOWED` · `NOT_SCALE_IN` · `SCALE_IN_RULES_NOT_MET` · `EVENT_CLOSED` · `OUT_OF_RANGE` · `STEP_TOO_LARGE` · `DEPLOYMENT_IN_PROGRESS` · `TASK_NOT_IN_SERVICE` · `ASG_NOT_ALLOWED` · `INSTANCE_NOT_ALLOWED` · `STATE_UNAVAILABLE` (상태 조회 실패 — 막는다).
+3. 정책 검사 (AI 출력보다 우선): `NO_ACTION` L1 · `ECS_SET_MAX` · `ECS_STOP_TASK` · `ASG_SET_DESIRED` · `EC2_REBOOT` L2 · `PROPOSE_CHANGE` L3 (`PENDING_APPROVAL`) · 그 밖 L4 (`UNKNOWN_ACTION`).
+   위반 코드: `LOW_CONFIDENCE` · `TARGET_NOT_CONFIGURED` · `NOT_SCALE_OUT` · `SCALE_IN_NOT_ALLOWED` · `NOT_SCALE_IN` · `SCALE_IN_RULES_NOT_MET` · `EVENT_CLOSED` · `OUT_OF_RANGE` · `STEP_TOO_LARGE` · `DEPLOYMENT_IN_PROGRESS` · `NOT_AT_MAX` · `TASKS_PENDING` · `TOO_FEW_RUNNING_TASKS` · `TASK_NOT_IN_SERVICE` · `ASG_NOT_ALLOWED` · `INSTANCE_NOT_ALLOWED` · `STATE_UNAVAILABLE` (상태 조회 실패 — 막는다).
+   `ECS_SET_MAX` 는 태스크 수를 직접 바꾸지 않고 ECS 서비스 오토 스케일링의 최대치만 올린다 (최소치는 그대로). 새 최대치가 현재 최대치보다 크고 `max-count` 이하 · 증가폭 `max-step` 이하이며, 실행 중 태스크 수가 현재 최대치와 같고 (`NOT_AT_MAX`) 대기 중 태스크 (`TASKS_PENDING`) 와 진행 중 배포가 없을 때만 통과한다. 오토 스케일링 대상으로 등록돼 있지 않으면 `STATE_UNAVAILABLE` 다. 올린 최대치를 코어가 다시 내리지는 않는다.
+   `ECS_STOP_TASK` 는 실행 중 태스크가 `min-count` (1) 이하이면 `TOO_FEW_RUNNING_TASKS` 로 막는다.
    허용 목록 안이라도 다른 대상이 `asg` 로 가진 ASG 는 `ASG_NOT_ALLOWED` 다. `asg` 가 정해진 대상 (데이터 계층) 은 자기 ASG 만 조정한다. 허용 목록 ASG 의 구성원 재부팅에도 같은 규칙을 적용하고, 어긋나면 `INSTANCE_NOT_ALLOWED` 다 (고정 재부팅 목록에 함께 있어도). 과부하 이벤트에서 ASG 의 desired 를 줄이는 제안은 `SCALE_IN_NOT_ALLOWED` 다.
    축소 이벤트에서는 `NO_ACTION` 과 그 대상 ASG 의 1 → 0 만 허용하고 나머지 (늘리기 · 재부팅 · `PROPOSE_CHANGE` 등) 는 `NOT_SCALE_IN` 이다. 축소 제안이면 축소 규칙을 판단 직후와 실행 직전에 지금 값으로 다시 평가하고, 어긋나면 `SCALE_IN_RULES_NOT_MET` 다.
-4. 통과한 L2 는 `DRY_RUN` 모드면 `DRY_RUN` 으로 기록만, `AUTO` 모드면 판단 기록을 `IN_PROGRESS` 로 **저장한 뒤에만** 실행 직전 정책을 한 번 더 검사하고 AWS API (`UpdateService` · `StopTask` · `SetDesiredCapacity` · `RebootInstances`) 를 부른다. 실패하면 2회 재시도 후 `EXECUTION_FAILED` (축소 이벤트는 재시도 없이 바로).
-5. 실행에 성공하면 `verify-delay` 뒤 이벤트 규칙의 PromQL 을 다시 읽어 `verification` 을 채우고 `EXECUTED` 로 닫는다 (검증 조회가 실패해도 `EXECUTED`, 타임라인에 남긴다). 축소는 노드가 빠지면 축소 규칙의 지표가 사라지므로 대신 과부하 규칙이 임계 이내인지 확인한다.
+4. 통과한 L2 는 `DRY_RUN` 모드면 `DRY_RUN` 으로 기록만, `AUTO` 모드면 판단 기록을 `IN_PROGRESS` 로 **저장한 뒤에만** 실행 직전 정책을 한 번 더 검사하고 AWS API (`RegisterScalableTarget` · `StopTask` · `SetDesiredCapacity` · `RebootInstances`) 를 부른다. 실패하면 2회 재시도 후 `EXECUTION_FAILED` (축소 이벤트는 재시도 없이 바로).
+5. 실행에 성공하면 `verify-delay` (공통 2분, WAS 는 대상 설정으로 8분 — 오토 스케일링과 스팟 호스트 · WAS 기동을 기다린다) 뒤 이벤트 규칙의 PromQL 을 다시 읽어 `verification` 을 채우고 `EXECUTED` 로 닫는다 (검증 조회가 실패해도 `EXECUTED`, 타임라인에 남긴다). 축소는 노드가 빠지면 축소 규칙의 지표가 사라지므로 대신 과부하 규칙이 임계 이내인지 확인한다.
 
 ## ECR 배포 (CD)
 
