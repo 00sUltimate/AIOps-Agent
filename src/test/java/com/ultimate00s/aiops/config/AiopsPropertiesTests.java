@@ -1,6 +1,7 @@
 package com.ultimate00s.aiops.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ultimate00s.aiops.config.AiopsProperties.Asg;
 import com.ultimate00s.aiops.config.AiopsProperties.Aws;
@@ -16,10 +17,16 @@ class AiopsPropertiesTests {
     void blankListItemsAreDropped() {
         // AIOPS_ASG_NAMES="," · "a, ,b" 처럼 빈 항목이 섞여 바인딩되는 경우
         Asg asg = new Asg(Arrays.asList("", " asg-a ", "  "), 1);
-        Aws aws = new Aws(new Ecs("", "", 1, 6, 2), "", asg, Arrays.asList("", "i-1"));
+        Aws aws = new Aws(new Ecs("", "", 1, 6, 4, 2), "", asg, Arrays.asList("", "i-1"));
         assertThat(asg.names()).containsExactly("asg-a");
         assertThat(aws.rebootableInstanceIds()).containsExactly("i-1");
         assertThat(new Asg(null, 1).names()).isEmpty();
+    }
+
+    @Test
+    void defaultMaxAboveMaxIsRejected() {
+        assertThatThrownBy(() -> new Ecs("c", "s", 1, 6, 7, 2)).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("default-max-count");
     }
 
     @Test

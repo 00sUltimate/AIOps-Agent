@@ -160,7 +160,7 @@ class AgentToolsTests {
 
     @Test
     void unconfiguredTargetsReturnNotConfigured() {
-        var bare = AgentFakes.withAws(props, new Aws(new Ecs("", "", 1, 6, 2), "", new Asg(List.of(), 1), List.of()));
+        var bare = AgentFakes.withAws(props, new Aws(new Ecs("", "", 1, 6, 4, 2), "", new Asg(List.of(), 1), List.of()));
         AgentTools t = new AgentTools(bare, metrics, cloud, mongo, decisions, json, clock);
         String notConfigured = "{\"error\":\"설정되지 않음\"}";
         assertThat(t.execute("describe_ecs_service", "{}")).isEqualTo(notConfigured);

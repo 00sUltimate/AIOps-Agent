@@ -180,10 +180,14 @@ public class AlertTriggerService {
         return null;
     }
 
-    /** 과부하 알림은 축소 판단 때문에 억제하지 않는다 — 축소가 진행 중이거나 막 끝났어도 노드를 다시 늘릴 수 있어야 한다. */
+    /**
+     * 과부하 알림은 축소 판단 때문에 억제하지 않는다 — 축소가 진행 중이거나 막 끝났어도 노드를 다시 늘릴 수 있어야 한다.
+     * 최대치 복원도 같다 (기본 정책이 실행하는 조치는 복원뿐이다).
+     */
     private boolean overloadDecidedSince(String target, Set<Outcome> outcomes, Instant since) {
         return decisions.search(new Search(since, outcomes, null, null, null, 1, RECENT_DECISIONS)).items().stream()
-                .anyMatch(d -> target.equals(d.target()) && eventKind(d) == Kind.OVERLOAD);
+                .anyMatch(d -> target.equals(d.target()) && d.decidedBy() != DecidedBy.DEFAULT_POLICY
+                        && eventKind(d) == Kind.OVERLOAD);
     }
 
     /** 억제 시간 안의 직전 AI 판단이 조치로 이어지지 않았고, 그때보다 나빠지지 않았는가. */
@@ -194,7 +198,9 @@ public class AlertTriggerService {
         return decisions.search(new Search(since, null, policy.resource(), null, null, 1, RECENT_DECISIONS))
                 .items().stream()
                 // LLM 을 부르지 않은 기본 정책 기록 (상한 도달 등) 은 상황을 판단한 적이 없으므로 기준이 되지 못한다.
-                .filter(d -> target.equals(d.target()) && (d.decidedBy() == DecidedBy.AI || d.aiError() != null))
+                // 실행된 최대치 복원은 남긴다 — 최대치가 달라졌으니 그 전의 판단은 기준이 되지 못한다.
+                .filter(d -> target.equals(d.target()) && (d.decidedBy() == DecidedBy.AI || d.aiError() != null
+                        || d.outcome() == Outcome.EXECUTED))
                 // 조치 없이 끝난 다른 종류의 판단은 이 종류의 상황을 본 것이 아니므로 건너뛴다.
                 .filter(d -> !UNACTED.contains(d.outcome()) || eventKind(d) == kind)
                 .findFirst()

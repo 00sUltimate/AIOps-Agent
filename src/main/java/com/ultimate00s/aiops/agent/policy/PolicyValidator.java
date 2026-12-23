@@ -119,6 +119,22 @@ public class PolicyValidator implements WasCapacity {
         checkAtMax(current, currentMax, violations);
     }
 
+    /** 코어가 올린 최대치를 기본값으로 되돌리는 규칙 조치의 검사. 상태를 읽지 못하면 차단한다. */
+    public Verdict checkRestoreMax(int max) {
+        var ecs = props.aws().ecs();
+        List<String> violations = new ArrayList<>();
+        try {
+            if (max != ecs.defaultMaxCount()
+                    || max < cloud.describeEcsService(ecs.cluster(), ecs.service()).desiredCount()) {
+                violations.add(OUT_OF_RANGE);
+            }
+        } catch (RuntimeException e) {
+            log.warn("정책 검사용 상태 조회 실패 — 차단: 최대치 복원", e);
+            violations.add(STATE_UNAVAILABLE);
+        }
+        return new Verdict(ActionType.ECS_SET_MAX.level(), List.copyOf(violations));
+    }
+
     private static void checkAtMax(EcsService current, int currentMax, List<String> violations) {
         // 최대치에 닿지 않았거나, 줄이려는 중이거나, 뜨는 중인 태스크가 있으면 오토 스케일링이 아직 일하는 중이다.
         if (current.desiredCount() != currentMax || current.runningCount() != currentMax) {
