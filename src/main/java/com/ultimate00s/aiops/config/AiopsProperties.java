@@ -99,11 +99,19 @@ public record AiopsProperties(
             @NotNull @Positive Integer aiCallsPerHourLimit,
             @NotNull @DecimalMin("0.0") @DecimalMax("1.0") Double minConfidence,
             @NotNull Duration activeDecisionWindow,
+            @NotNull @DurationMin Duration rejudgeSuppressWindow,
+            @NotNull @PositiveOrZero Double rejudgeScoreMargin,
             @NotNull Duration verifyDelay,
             @NotNull Map<String, @Valid Target> targets) {
 
+        private static final Duration DEFAULT_REJUDGE_SUPPRESS_WINDOW = Duration.ofMinutes(30);
+        private static final double DEFAULT_REJUDGE_SCORE_MARGIN = 0.1;
+
         // 한 ASG 의 주인이 둘이면 어느 대상도 조정할 수 없으므로 기동을 거부한다.
         public Policy {
+            rejudgeSuppressWindow = rejudgeSuppressWindow == null ? DEFAULT_REJUDGE_SUPPRESS_WINDOW
+                    : rejudgeSuppressWindow;
+            rejudgeScoreMargin = rejudgeScoreMargin == null ? DEFAULT_REJUDGE_SCORE_MARGIN : rejudgeScoreMargin;
             Set<String> owned = new HashSet<>();
             for (Target t : targets == null ? List.<Target>of() : targets.values()) {
                 if (StringUtils.hasText(t.asg()) && !owned.add(t.asg())) {

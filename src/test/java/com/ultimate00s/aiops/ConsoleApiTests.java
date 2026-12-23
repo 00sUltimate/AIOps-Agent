@@ -178,6 +178,8 @@ class ConsoleApiTests {
                 .andExpect(jsonPath("$.aiCallsPerHourLimit").value(20))
                 .andExpect(jsonPath("$.minConfidence").value(0.6))
                 .andExpect(jsonPath("$.activeDecisionWindow").value("PT15M"))
+                .andExpect(jsonPath("$.rejudgeSuppressWindow").value("PT30M"))
+                .andExpect(jsonPath("$.rejudgeScoreMargin").value(0.1))
                 .andExpect(jsonPath("$.verifyDelay").value("PT2M"))
                 .andExpect(jsonPath("$.targets['ecs:was-api'].resource").value("ECS / WAS"))
                 .andExpect(jsonPath("$.targets['ecs:was-api'].alertOnly").value(false))
@@ -201,7 +203,7 @@ class ConsoleApiTests {
         mongo.insert(new IncidentEvent("EVT-1", WAS, "ECS / WAS", "WAS CPU 임계치 초과",
                 List.of(new RuleResult("cpu_high", "WAS CPU 임계치 초과", 0.91, 0.7, Severity.WARNING, Unit.PERCENT, true),
                         new RuleResult("p95_high", "WAS 응답 지연 상승", null, 0.8, Severity.WARNING, Unit.SECONDS, false)),
-                1.3, IncidentEvent.Status.CLOSED, null, opened, opened, opened.plusSeconds(60)));
+                1.3, IncidentEvent.Status.CLOSED, null, opened, opened, opened.plusSeconds(60), null));
         saveDecision("DEC-T", "EVT-1", WAS, opened.plusSeconds(5));
 
         call("/api/v1/aiops/decisions/DEC-T").andExpect(status().isOk())
@@ -226,7 +228,7 @@ class ConsoleApiTests {
         mongo.insert(new IncidentEvent("EVT-INF", WAS, "ECS / WAS", "WAS CPU 임계치 초과",
                 List.of(new RuleResult("cpu_high", "WAS CPU 임계치 초과", Double.POSITIVE_INFINITY, 0.7,
                         Severity.WARNING, Unit.PERCENT, true)),
-                Double.POSITIVE_INFINITY, IncidentEvent.Status.CLOSED, null, opened, opened, opened));
+                Double.POSITIVE_INFINITY, IncidentEvent.Status.CLOSED, null, opened, opened, opened, null));
         saveDecision("DEC-INF", "EVT-INF", WAS, opened.plusSeconds(5));
         String body = call("/api/v1/aiops/decisions/DEC-INF").andExpect(status().isOk())
                 .andExpect(jsonPath("$.trigger.eventId").value("EVT-INF"))

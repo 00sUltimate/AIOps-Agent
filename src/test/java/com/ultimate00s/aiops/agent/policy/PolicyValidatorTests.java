@@ -37,7 +37,8 @@ class PolicyValidatorTests {
         props = AgentFakes.unitProps(Mode.AUTO);
         var policy = props.policy();
         props = AgentFakes.withPolicy(props, new Policy(policy.aiCallsPerHourLimit(), policy.minConfidence(),
-                policy.activeDecisionWindow(), policy.verifyDelay(),
+                policy.activeDecisionWindow(), policy.rejudgeSuppressWindow(), policy.rejudgeScoreMargin(),
+                policy.verifyDelay(),
                 Map.of(TARGET, new Target("r", false, null, null, Map.of()),
                         UNSET_TARGET, new Target("r", false, null, "", Map.of()))));
     }

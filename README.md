@@ -55,7 +55,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 | `GET /api/v1/aiops/decisions/{id}` | 판단 기록 상세 + 그 판단을 부른 이벤트 `trigger` (`eventId` · `score` · `status` · `openedAt` · 이벤트가 저장한 규칙 결과 `rules`). 이벤트가 없으면 `trigger: null`. 판단이 없으면 404 |
 | `GET /api/v1/aiops/decisions/{id}/metrics` | 판단 대상의 정책 규칙 PromQL 을 `query_range` 로 조회한 시계열. 창은 판단 30분 전 ~ 15분 뒤 (현재 시각까지), 60초 간격. `points` 는 `[epochSec, 값 또는 null]` (NaN · ±Inf 는 null). 규칙이 없는 대상은 `series: []`. 판단이 없으면 404, Prometheus 조회 실패는 502 |
 | `GET /api/v1/aiops/status` | 실행 모드와 대상별 규칙의 현재 값 (요청 시점 instant 조회). 한 규칙의 조회 실패는 그 규칙 `value: null` · 그 대상 `stale: true` 로 표시하고 200. 이벤트 · 판단 · AI 호출을 만들지 않는다 |
-| `GET /api/v1/aiops/policy` | `aiops.policy` 설정 (AI 호출 상한 · 최소 신뢰도 · 활성 판단 창 · 검증 지연 · 대상별 규칙). 기간은 ISO-8601 (`PT15M`). 접속 정보 · 비밀값은 내리지 않는다 |
+| `GET /api/v1/aiops/policy` | `aiops.policy` 설정 (AI 호출 상한 · 최소 신뢰도 · 활성 판단 창 · 재판단 억제 시간 · 점수 허용 폭 · 검증 지연 · 대상별 규칙). 기간은 ISO-8601 (`PT15M`). 접속 정보 · 비밀값은 내리지 않는다 |
 
 목록 쿼리 (모두 선택): `hours` (1~720, 기본 24), `outcome` (enum 또는 `NEEDS_CHECK`), `resource`, `event` (정확히 일치), `q` (id · 이벤트 · 판단 · 근거 부분 일치), `page` (1부터), `size` (1~100, 기본 8).
 `summary` · `facets` 는 `hours` 만 따르고 다른 필터와 무관하다. 에러는 ProblemDetail + `code` (`ERR_VALIDATION` 400 · `ERR_UNAUTHORIZED` 401 · `ERR_DECISION_NOT_FOUND` 404 · `ERR_METRICS_UNAVAILABLE` 502).
@@ -67,7 +67,9 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 본문은 Alertmanager 웹훅 형식이고, 알림 라벨 `target` 이 `application.yaml` 의 `aiops.policy.targets` 키와 같은 `firing` 알림만 (`notify_only="true"` 라벨이 붙은 알림 전용 알림은 제외) 처리한다. 처리에 성공하면 `202` (무시한 알림도 포함). Prometheus 조회 실패 등 처리 중 예외는 `5xx` 로 나가 Alertmanager 가 재시도한다.
 
 1. 대상의 규칙 PromQL 을 Prometheus 로 조회해 `score = Σ weight·max(0, (값−임계값)/임계값)` 를 계산한다. `score ≥ 1.0` 이거나 `critical` 규칙이 임계값을 넘으면 통과. 모든 지표가 비면 이벤트를 만들지 않는다.
-2. 억제 순서: `alert-only` 대상 → 점수 미달 → 같은 대상 `OPEN` 이벤트 (병합) → 활성 판단 (`IN_PROGRESS` · `PENDING_APPROVAL` 이 `active-decision-window` 안, `SUPPRESSED`/`ACTIVE_DECISION`) → 쿨다운 (`EXECUTED` 판단이 `cooldown` 안, `SUPPRESSED`/`COOLDOWN`).
+2. 억제 순서: `alert-only` 대상 → 점수 미달 → 같은 대상 `OPEN` 이벤트 (병합) → 활성 판단 (`IN_PROGRESS` · `PENDING_APPROVAL` 이 `active-decision-window` 안, `SUPPRESSED`/`ACTIVE_DECISION`) → 쿨다운 (`EXECUTED` 판단이 `cooldown` 안, `SUPPRESSED`/`COOLDOWN`) → 조치 없이 끝난 판단 (`SUPPRESSED`/`UNCHANGED_SITUATION`).
+   마지막 것은 같은 대상의 직전 AI 판단이 `rejudge-suppress-window` (`aiops.policy`, 기본 30분, `0s` 면 끔) 안에 `NO_ACTION` · `DRY_RUN` · `POLICY_BLOCKED` · `EXECUTION_FAILED` 로 끝났을 때다. 점수가 `기준 점수 + rejudge-score-margin × max(1, 기준 점수)` (`aiops.policy`, 기본 0.1 — 기준 점수가 1 미만이면 +0.1, 1 이상이면 +10%) 를 넘거나 그때 넘지 않았던 규칙이 넘었으면 억제하지 않고 다시 판단한다. 기준값은 이벤트의 `judged` (판단을 시작할 때의 점수 · 넘은 규칙) 이고 병합으로 바뀌지 않는다. `judged` 가 없는 예전 이벤트는 저장된 `score` · `rules` 로 비교한다. LLM 을 부르지 않은 기본 정책 기록 (상한 도달 · 설정 없음) 은 직전 판단으로 치지 않는다.
+   억제된 알림은 `aiops_events` 에 `SUPPRESSED` 와 사유로 남고 LLM 을 부르지 않는다.
 3. 통과하면 `aiops_events` 에 `OPEN` 으로 저장하고 `IncidentHandler` 를 비동기로 한 번 부른다. 대상당 `OPEN` 이벤트는 부분 유니크 인덱스로 하나만 둔다 (기동 시 생성).
 4. 판단이 끝나면 (처리 중 예외가 나도) 이벤트를 `CLOSED` 로 닫는다.
 

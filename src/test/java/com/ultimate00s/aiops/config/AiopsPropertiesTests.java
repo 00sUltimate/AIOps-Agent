@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.ultimate00s.aiops.config.AiopsProperties.Asg;
 import com.ultimate00s.aiops.config.AiopsProperties.Aws;
 import com.ultimate00s.aiops.config.AiopsProperties.Ecs;
+import jakarta.validation.Validation;
+import java.time.Duration;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
@@ -23,6 +25,16 @@ class AiopsPropertiesTests {
     @Test
     void targetAsgNameIsTrimmedLikeTheAllowlist() {
         assertThat(new AiopsProperties.Target("R", false, null, " asg-a ", null).asg()).isEqualTo("asg-a");
+    }
+
+    @Test
+    void negativeRejudgeSettingsAreRejected() {
+        try (var factory = Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            assertThat(validator.validateValue(AiopsProperties.Policy.class, "rejudgeScoreMargin", -0.1)).hasSize(1);
+            assertThat(validator.validateValue(AiopsProperties.Policy.class, "rejudgeSuppressWindow",
+                    Duration.ofMinutes(-1))).hasSize(1);
+        }
     }
 
     @Test
