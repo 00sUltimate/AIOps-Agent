@@ -6,7 +6,7 @@ import java.util.Optional;
 /** 허용 조치와 권한 등급. operation 은 실행하는 AWS API 이름 (실행이 없는 조치는 null). */
 public enum ActionType {
     NO_ACTION("L1", null),
-    ECS_SCALE_OUT("L2", "UpdateService"),
+    ECS_SET_MAX("L2", "RegisterScalableTarget"),
     ECS_STOP_TASK("L2", "StopTask"),
     ASG_SET_DESIRED("L2", "SetDesiredCapacity"),
     EC2_REBOOT("L2", "RebootInstances"),

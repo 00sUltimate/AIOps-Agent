@@ -75,6 +75,11 @@
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>elasticloadbalancingv2</artifactId>
         </dependency>
+        <!-- ECS 서비스 오토 스케일링의 최대 태스크 수 조회 · 변경 -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>applicationautoscaling</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>

@@ -184,6 +184,7 @@ class ConsoleApiTests {
                 .andExpect(jsonPath("$.targets['ecs:was-api'].resource").value("ECS / WAS"))
                 .andExpect(jsonPath("$.targets['ecs:was-api'].alertOnly").value(false))
                 .andExpect(jsonPath("$.targets['ecs:was-api'].cooldown").value("PT5M"))
+                .andExpect(jsonPath("$.targets['ecs:was-api'].verifyDelay").value("PT8M"))
                 .andExpect(jsonPath("$.targets['ecs:was-api'].rules.cpu_high.title").value("WAS CPU 임계치 초과"))
                 .andExpect(jsonPath("$.targets['ecs:was-api'].rules.cpu_high.threshold").value(0.7))
                 .andExpect(jsonPath("$.targets['ecs:was-api'].rules.cpu_high.weight").value(1.0))

@@ -125,6 +125,15 @@ class ScaleInTriggerTests {
         return eventId;
     }
 
+    /** 다른 대상 (redis:main) 의 과부하 판단이 방금 이 결과로 남은 상태를 만든다. */
+    void otherTargetOverloadDecided(Outcome outcome) {
+        Instant now = Instant.now();
+        eventRepository.insert(new IncidentEvent("EVT-OTHER", "redis:main", "r", "t", List.of(), 0, Status.CLOSED,
+                null, now, now, now, null, Kind.OVERLOAD));
+        decisions.insert(new Decision("DEC-OTHER", "EVT-OTHER", now, "t", "redis:main", "r", "r", "d", "r", "s",
+                outcome, Mode.AUTO, DecidedBy.AI, 1L, null, null, null, null, null, null, null, null, null));
+    }
+
     @Test
     void scaleInAlertCreatesScaleInEvent() throws Exception {
         fireScaleIn();
@@ -265,6 +274,7 @@ class ScaleInTriggerTests {
     void overloadIsJudgedWhileScaleInDecisionIsInProgress() throws Exception {
         fireScaleIn();
         recorded(Outcome.IN_PROGRESS, 0);
+        otherTargetOverloadDecided(Outcome.IN_PROGRESS);
         fireOverload();
         assertThat(events(Kind.SCALE_IN)).singleElement().extracting(IncidentEvent::status).isEqualTo(Status.CLOSED);
         assertThat(handler.handled).extracting(IncidentEvent::kind).containsExactly(Kind.SCALE_IN, Kind.OVERLOAD);
@@ -274,6 +284,7 @@ class ScaleInTriggerTests {
     void overloadIsJudgedDuringCooldownOfExecutedScaleIn() throws Exception {
         fireScaleIn();
         judged(Outcome.EXECUTED, 1);
+        otherTargetOverloadDecided(Outcome.EXECUTED);
         fireOverload();
         assertThat(handler.handled).extracting(IncidentEvent::kind).containsExactly(Kind.SCALE_IN, Kind.OVERLOAD);
     }

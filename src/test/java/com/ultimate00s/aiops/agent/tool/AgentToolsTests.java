@@ -31,7 +31,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Testcontainers
 @SpringBootTest(properties = {"aiops.console.password=test-password", "aiops.webhook.token=test-token",
         "aiops.aws.ecs.cluster=prod", "aiops.aws.ecs.service=was", "aiops.aws.asg.names=asg-a, asg-b",
-        "aiops.aws.target-group-arn=arn:tg", "aiops.aws.rebootable-instance-ids=i-ok"})
+        "aiops.aws.target-group-arn=arn:tg", "aiops.aws.rebootable-instance-ids=i-ok",
+        "AIOPS_ECS_MAX_COUNT=5"})
 class AgentToolsTests {
 
     @Container
@@ -69,6 +70,11 @@ class AgentToolsTests {
         assertThat(props.aws().rebootableInstanceIds()).containsExactly("i-ok");
         assertThat(props.region()).isEqualTo("ap-northeast-2");
         assertThat(props.logs().collection()).isEqualTo("app_logs");
+    }
+
+    @Test
+    void ecsMaxCountComesFromEnvironmentVariable() {
+        assertThat(props.aws().ecs().maxCount()).isEqualTo(5);
     }
 
     @Test
@@ -122,6 +128,7 @@ class AgentToolsTests {
     @Test
     void describesConfiguredTargets() {
         assertThat(tools.execute("describe_ecs_service", "")).contains("\"desiredCount\":2");
+        assertThat(tools.execute("describe_ecs_scaling", "{}")).isEqualTo("{\"minCapacity\":1,\"maxCapacity\":2}");
         assertThat(tools.execute("describe_target_health", "{}")).contains("healthy");
         assertThat(tools.execute("list_recent_decisions", "{}")).isEqualTo("[]");
     }
@@ -132,6 +139,7 @@ class AgentToolsTests {
         AgentTools t = new AgentTools(bare, metrics, cloud, mongo, decisions, json, clock);
         String notConfigured = "{\"error\":\"설정되지 않음\"}";
         assertThat(t.execute("describe_ecs_service", "{}")).isEqualTo(notConfigured);
+        assertThat(t.execute("describe_ecs_scaling", "{}")).isEqualTo(notConfigured);
         assertThat(t.execute("describe_asg", "{\"name\":\"asg-a\"}")).isEqualTo(notConfigured);
         assertThat(t.execute("describe_target_health", "{}")).isEqualTo(notConfigured);
     }

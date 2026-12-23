@@ -1,6 +1,7 @@
 package com.ultimate00s.aiops.agent.application;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -12,6 +13,7 @@ import com.ultimate00s.aiops.agent.AgentFakes.FakeLlm;
 import com.ultimate00s.aiops.agent.AgentFakes.FakeMetrics;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway.AsgInstance;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway.AsgState;
+import com.ultimate00s.aiops.agent.cloud.CloudGateway.EcsScaling;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway.EcsService;
 import com.ultimate00s.aiops.agent.llm.ChatResponse;
 import com.ultimate00s.aiops.agent.llm.LlmTimeoutException;
@@ -43,6 +45,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -62,6 +65,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Testcontainers
 @SpringBootTest(properties = {"aiops.console.password=test-password", "aiops.webhook.token=test-token",
         "aiops.mode=AUTO", "aiops.policy.verify-delay=0s",
+        "aiops.policy.targets[ecs\\:was-api].verify-delay=0s",
         "aiops.llm.base-url=http://127.0.0.1:9/v1", "aiops.llm.api-key=sk-live-SECRETKEY", "aiops.llm.model=m",
         "aiops.aws.ecs.cluster=prod", "aiops.aws.ecs.service=was", "aiops.aws.asg.names=asg-a",
         "aiops.aws.target-group-arn=arn:tg", "aiops.aws.rebootable-instance-ids=i-ok",
@@ -184,17 +188,19 @@ class AgentIncidentHandlerTests {
     void autoPassedL2ExecutesOnceAndVerifies() {
         IncidentEvent e = openEvent();
         metrics.values.put(CPU_PROMQL, 0.55);
-        llm.call("describe_ecs_service", "{}").submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":4}", 0.82));
+        cloud.ecs = new EcsService(4, 4, 0, 1, false);
+        cloud.scaling = new EcsScaling(1, 4);
+        llm.call("describe_ecs_service", "{}").submit(submit("ECS_SET_MAX", "{\"maxCapacity\":6}", 0.82));
 
         handler().handle(e);
 
         Decision d = only();
-        assertThat(cloud.executions).containsExactly("UpdateService prod/was 4");
+        assertThat(cloud.executions).containsExactly("RegisterScalableTarget prod/was 6");
         assertThat(d.outcome()).isEqualTo(Outcome.EXECUTED);
-        assertThat(d.action().type()).isEqualTo("ECS_SCALE_OUT");
+        assertThat(d.action().type()).isEqualTo("ECS_SET_MAX");
         assertThat(d.action().level()).isEqualTo("L2");
         assertThat(d.policy().passed()).isTrue();
-        assertThat(d.execution().operation()).isEqualTo("UpdateService");
+        assertThat(d.execution().operation()).isEqualTo("RegisterScalableTarget");
         assertThat(d.execution().target()).isEqualTo("ECS / WAS");
         assertThat(d.execution().status()).isEqualTo(ExecutionStatus.SUCCESS);
         assertThat(d.verification()).singleElement().satisfies(v -> {
@@ -210,7 +216,7 @@ class AgentIncidentHandlerTests {
     void verificationFailureStillExecuted() {
         IncidentEvent e = openEvent();
         metrics.failure = () -> new IllegalStateException("prometheus down");
-        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9));
+        llm.submit(submit("ECS_SET_MAX", "{\"maxCapacity\":3}", 0.9));
 
         handler().handle(e);
 
@@ -221,9 +227,20 @@ class AgentIncidentHandlerTests {
     }
 
     @Test
+    void systemPromptPutsEachEcsLimitInItsOwnSentence() {
+        llm.submit(submit("NO_ACTION", "{}", 0.9));
+
+        handler().handle(openEvent());
+
+        // 설정: min-count 1, max-count 6, max-step 2
+        assertThat(llm.requests.get(0).get(0).content()).contains("현재 최대치보다 크고 6 이하, 증가폭 2 이하")
+                .contains("실행 중 태스크가 1개보다 많아야 한다");
+    }
+
+    @Test
     void dryRunDoesNotExecute() {
         IncidentEvent e = openEvent();
-        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":4}", 0.82));
+        llm.submit(submit("ECS_SET_MAX", "{\"maxCapacity\":4}", 0.82));
 
         handler(AgentFakes.withMode(props, Mode.DRY_RUN)).handle(e);
 
@@ -248,20 +265,21 @@ class AgentIncidentHandlerTests {
     }
 
     @Test
-    void desiredCountOutOfRangeIsBlocked() {
+    void maxCapacityOutOfRangeIsBlocked() {
         cloud.ecs = new EcsService(5, 5, 0, 1, false);
-        assertBlocked("ECS_SCALE_OUT", "{\"desiredCount\":7}", 0.9, PolicyValidator.OUT_OF_RANGE);
+        cloud.scaling = new EcsScaling(1, 5);
+        assertBlocked("ECS_SET_MAX", "{\"maxCapacity\":7}", 0.9, PolicyValidator.OUT_OF_RANGE);
     }
 
     @Test
     void stepTooLargeIsBlocked() {
-        assertBlocked("ECS_SCALE_OUT", "{\"desiredCount\":5}", 0.9, PolicyValidator.STEP_TOO_LARGE);
+        assertBlocked("ECS_SET_MAX", "{\"maxCapacity\":5}", 0.9, PolicyValidator.STEP_TOO_LARGE);
     }
 
     @Test
     void deploymentInProgressIsBlocked() {
         cloud.ecs = new EcsService(2, 2, 1, 2, true);
-        assertBlocked("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9, PolicyValidator.DEPLOYMENT_IN_PROGRESS);
+        assertBlocked("ECS_SET_MAX", "{\"maxCapacity\":3}", 0.9, PolicyValidator.DEPLOYMENT_IN_PROGRESS);
     }
 
     @Test
@@ -303,14 +321,41 @@ class AgentIncidentHandlerTests {
 
     @Test
     void lowConfidenceIsBlocked() {
-        assertBlocked("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.3, PolicyValidator.LOW_CONFIDENCE);
+        assertBlocked("ECS_SET_MAX", "{\"maxCapacity\":3}", 0.3, PolicyValidator.LOW_CONFIDENCE);
+    }
+
+    @Test
+    void taskCountLeavingMaxBeforeExecutionBlocksSetMax() {
+        Decision d = handleWithChangeBeforeRecheck(props, "ECS_SET_MAX", "{\"maxCapacity\":4}",
+                () -> cloud.ecs = new EcsService(1, 1, 0, 1, false));
+        assertThat(d.policy().violations()).containsExactly(PolicyValidator.NOT_AT_MAX);
+    }
+
+    @Test
+    void stoppingLastRunningTaskIsBlocked() {
+        cloud.ecs = new EcsService(1, 1, 0, 1, false);
+        assertBlocked("ECS_STOP_TASK", "{\"taskArn\":\"arn:task/1\"}", 0.9, PolicyValidator.TOO_FEW_RUNNING_TASKS);
+    }
+
+    @Test
+    void targetVerifyDelayOverridesCommonOne() {
+        var was = props.policy().targets().get(WAS);
+        var policy = props.policy();
+        // 공통 지연이 쓰이면 1일을 기다린다 — 대상 값 (0초) 이 쓰여야 끝난다.
+        var p = AgentFakes.withPolicy(props, new AiopsProperties.Policy(policy.aiCallsPerHourLimit(),
+                policy.minConfidence(), policy.activeDecisionWindow(), policy.rejudgeSuppressWindow(),
+                policy.rejudgeScoreMargin(), Duration.ofDays(1), Map.of(WAS, was)));
+        IncidentEvent e = openEvent();
+        llm.submit(submit("ECS_SET_MAX", "{\"maxCapacity\":3}", 0.9));
+        assertTimeoutPreemptively(Duration.ofSeconds(30), () -> handler(p).handle(e));
+        assertThat(only().outcome()).isEqualTo(Outcome.EXECUTED);
     }
 
     @Test
     void stateChangeBeforeExecutionBlocks() {
-        cloud.ecsAfterFirst = new EcsService(2, 2, 1, 2, true);
+        cloud.ecsAfterFirst = new EcsService(2, 2, 0, 2, true);
         IncidentEvent e = openEvent();
-        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9));
+        llm.submit(submit("ECS_SET_MAX", "{\"maxCapacity\":3}", 0.9));
 
         handler().handle(e);
 
@@ -463,7 +508,7 @@ class AgentIncidentHandlerTests {
         DecisionRepository failing = mock(DecisionRepository.class, AdditionalAnswers.delegatesTo(decisions));
         doThrow(new IllegalStateException("mongo down")).when(failing).insert(any());
         IncidentEvent e = openEvent();
-        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9));
+        llm.submit(submit("ECS_SET_MAX", "{\"maxCapacity\":3}", 0.9));
 
         handler(props, failing).handle(e);
 
@@ -476,7 +521,7 @@ class AgentIncidentHandlerTests {
     void executionFailureRetriesTwiceThenFails() {
         cloud.executeFailure = new IllegalStateException("ThrottlingException");
         IncidentEvent e = openEvent();
-        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9));
+        llm.submit(submit("ECS_SET_MAX", "{\"maxCapacity\":3}", 0.9));
 
         handler().handle(e);
 
@@ -540,7 +585,7 @@ class AgentIncidentHandlerTests {
     @Test
     void contractViolatingArgumentsAreInvalidOutput() {
         IncidentEvent e = openEvent();
-        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":\"many\"}", 0.9));
+        llm.submit(submit("ECS_SET_MAX", "{\"maxCapacity\":\"many\"}", 0.9));
         handler().handle(e);
         assertDefaultPolicy("INVALID_OUTPUT");
         assertThat(only().transcript()).isNotEmpty();
@@ -641,14 +686,14 @@ class AgentIncidentHandlerTests {
         doThrow(new IllegalStateException("mongo blip")).doAnswer(AdditionalAnswers.delegatesTo(decisions))
                 .when(flaky).save(any());
         IncidentEvent e = openEvent();
-        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9));
+        llm.submit(submit("ECS_SET_MAX", "{\"maxCapacity\":3}", 0.9));
 
         handler(props, flaky).handle(e);
 
         Decision d = only();
         assertThat(d.outcome()).isEqualTo(Outcome.EXECUTION_FAILED);
         assertThat(d.execution().status()).isEqualTo(ExecutionStatus.FAILED);
-        assertThat(d.execution().operation()).isEqualTo("UpdateService");
+        assertThat(d.execution().operation()).isEqualTo("RegisterScalableTarget");
         assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
     }
 
@@ -696,7 +741,7 @@ class AgentIncidentHandlerTests {
         doThrow(new IllegalStateException("mongo blip")).doAnswer(AdditionalAnswers.delegatesTo(decisions))
                 .when(flaky).save(any());
         IncidentEvent e = openEvent();
-        llm.submit(submit("ECS_SCALE_OUT", "{\"desiredCount\":3}", 0.9));
+        llm.submit(submit("ECS_SET_MAX", "{\"maxCapacity\":3}", 0.9));
 
         handler(props, flaky).handle(e);
 

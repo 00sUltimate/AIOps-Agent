@@ -9,6 +9,10 @@ public interface CloudGateway {
             boolean deploymentInProgress) {
     }
 
+    /** ECS 서비스 오토 스케일링의 태스크 수 범위. */
+    record EcsScaling(int minCapacity, int maxCapacity) {
+    }
+
     record AsgInstance(String instanceId, String lifecycleState, String healthStatus) {
     }
 
@@ -20,6 +24,9 @@ public interface CloudGateway {
 
     EcsService describeEcsService(String cluster, String service);
 
+    /** 오토 스케일링 대상으로 등록돼 있지 않으면 예외. */
+    EcsScaling describeEcsScaling(String cluster, String service);
+
     List<String> listServiceTasks(String cluster, String service);
 
     /** 그룹이 없으면 예외. */
@@ -27,7 +34,8 @@ public interface CloudGateway {
 
     List<TargetHealth> describeTargetHealth(String targetGroupArn);
 
-    void updateDesiredCount(String cluster, String service, int desiredCount);
+    /** 최대 태스크 수만 바꾼다 (최소는 그대로). */
+    void setEcsMaxCapacity(String cluster, String service, int maxCapacity);
 
     void stopTask(String cluster, String taskArn, String reason);
 

@@ -76,6 +76,7 @@ public record AiopsProperties(
         }
     }
 
+    // minCount 는 태스크 중지 뒤에도 남아야 하는 실행 중 태스크 수, maxCount · maxStep 은 오토 스케일링 최대치의 절대 상한과 증가폭이다.
     public record Ecs(String cluster, String service, @Positive int minCount, @Positive int maxCount,
             @Positive int maxStep) {
 
@@ -109,6 +110,7 @@ public record AiopsProperties(
         private static final double DEFAULT_REJUDGE_SCORE_MARGIN = 0.1;
 
         // 한 ASG 의 주인이 둘이면 어느 대상도 조정할 수 없으므로 기동을 거부한다.
+        // 검증이 활성 판단 창보다 길면 진행 중인 판단이 오래된 것으로 처리돼 겹쳐 판단하므로 기동을 거부한다.
         public Policy {
             rejudgeSuppressWindow = rejudgeSuppressWindow == null ? DEFAULT_REJUDGE_SUPPRESS_WINDOW
                     : rejudgeSuppressWindow;
@@ -117,6 +119,11 @@ public record AiopsProperties(
             for (Target t : targets == null ? List.<Target>of() : targets.values()) {
                 if (StringUtils.hasText(t.asg()) && !owned.add(t.asg())) {
                     throw new IllegalArgumentException("Duplicate ASG name in aiops.policy.targets: " + t.asg());
+                }
+                if (t.verifyDelay() != null && activeDecisionWindow != null
+                        && t.verifyDelay().compareTo(activeDecisionWindow) >= 0) {
+                    throw new IllegalArgumentException("aiops.policy.targets verify-delay (" + t.verifyDelay()
+                            + ") must be shorter than active-decision-window (" + activeDecisionWindow + ")");
                 }
             }
         }
@@ -131,8 +138,10 @@ public record AiopsProperties(
     // asg 는 이 대상만 조정 · 구성원 재부팅할 수 있는 ASG 이름이다. 키가 없으면 (null) 주인 없는 허용 목록 ASG 만 다루고,
     // 키는 있는데 비면 ("") 미설정이라 조정과 ASG 구성원 재부팅을 막는다.
     // scaleInRules 가 없는 대상은 축소 이벤트를 만들지 않는다. 축소 규칙의 weight · severity 는 판정에 쓰지 않는다.
-    public record Target(@NotBlank String resource, boolean alertOnly, Duration cooldown, String asg,
-            Map<String, @Valid Rule> rules, Map<String, @Valid Rule> scaleInRules) {
+    // verifyDelay 가 없으면 (null) 공통 policy.verifyDelay 를 쓴다.
+    public record Target(@NotBlank String resource, boolean alertOnly, Duration cooldown,
+            @DurationMin Duration verifyDelay, String asg, Map<String, @Valid Rule> rules,
+            Map<String, @Valid Rule> scaleInRules) {
 
         private static final Duration DEFAULT_COOLDOWN = Duration.ofMinutes(5);
 

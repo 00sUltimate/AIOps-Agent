@@ -78,6 +78,8 @@ public final class AgentFakes {
 
     public static final class FakeCloud implements CloudGateway {
         public EcsService ecs = new EcsService(2, 2, 0, 1, false);
+        /** null 이면 오토 스케일링 대상이 등록되지 않은 상태. */
+        public EcsScaling scaling = new EcsScaling(1, 2);
         /** 두 번째 이후 describeEcsService 가 돌려줄 상태 (실행 직전 재검사 시나리오). null 이면 ecs. */
         public EcsService ecsAfterFirst;
         public List<String> tasks = List.of("arn:task/1", "arn:task/2");
@@ -92,6 +94,15 @@ public final class AgentFakes {
             read();
             ecsDescribes++;
             return ecsDescribes > 1 && ecsAfterFirst != null ? ecsAfterFirst : ecs;
+        }
+
+        @Override
+        public EcsScaling describeEcsScaling(String cluster, String service) {
+            read();
+            if (scaling == null) {
+                throw new IllegalStateException("오토 스케일링 대상 없음: " + service);
+            }
+            return scaling;
         }
 
         @Override
@@ -117,8 +128,8 @@ public final class AgentFakes {
         }
 
         @Override
-        public void updateDesiredCount(String cluster, String service, int desiredCount) {
-            execute("UpdateService " + cluster + "/" + service + " " + desiredCount);
+        public void setEcsMaxCapacity(String cluster, String service, int maxCapacity) {
+            execute("RegisterScalableTarget " + cluster + "/" + service + " " + maxCapacity);
         }
 
         @Override

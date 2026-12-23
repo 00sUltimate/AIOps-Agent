@@ -4,6 +4,10 @@ import com.ultimate00s.aiops.config.AiopsProperties;
 import java.util.List;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.applicationautoscaling.ApplicationAutoScalingClient;
+import software.amazon.awssdk.services.applicationautoscaling.model.ScalableDimension;
+import software.amazon.awssdk.services.applicationautoscaling.model.ScalableTarget;
+import software.amazon.awssdk.services.applicationautoscaling.model.ServiceNamespace;
 import software.amazon.awssdk.services.autoscaling.AutoScalingClient;
 import software.amazon.awssdk.services.autoscaling.model.AutoScalingGroup;
 import software.amazon.awssdk.services.ec2.Ec2Client;
@@ -17,6 +21,7 @@ import software.amazon.awssdk.services.elasticloadbalancingv2.ElasticLoadBalanci
 class AwsCloudGateway implements CloudGateway, AutoCloseable {
 
     private final EcsClient ecs;
+    private final ApplicationAutoScalingClient appScaling;
     private final AutoScalingClient autoScaling;
     private final Ec2Client ec2;
     private final ElasticLoadBalancingV2Client elb;
@@ -24,6 +29,7 @@ class AwsCloudGateway implements CloudGateway, AutoCloseable {
     AwsCloudGateway(AiopsProperties props) {
         Region region = Region.of(props.region());
         this.ecs = EcsClient.builder().region(region).build();
+        this.appScaling = ApplicationAutoScalingClient.builder().region(region).build();
         this.autoScaling = AutoScalingClient.builder().region(region).build();
         this.ec2 = Ec2Client.builder().region(region).build();
         this.elb = ElasticLoadBalancingV2Client.builder().region(region).build();
@@ -40,6 +46,21 @@ class AwsCloudGateway implements CloudGateway, AutoCloseable {
                 || s.deployments().stream().anyMatch(d -> d.rolloutState() == DeploymentRolloutState.IN_PROGRESS);
         return new EcsService(s.desiredCount(), s.runningCount(), s.pendingCount(), s.deployments().size(),
                 inProgress);
+    }
+
+    @Override
+    public EcsScaling describeEcsScaling(String cluster, String service) {
+        List<ScalableTarget> targets = appScaling.describeScalableTargets(r -> r.serviceNamespace(ServiceNamespace.ECS)
+                .resourceIds(scalingResourceId(cluster, service))
+                .scalableDimension(ScalableDimension.ECS_SERVICE_DESIRED_COUNT)).scalableTargets();
+        if (targets.isEmpty()) {
+            throw new IllegalStateException("ECS 서비스가 오토 스케일링 대상으로 등록돼 있지 않습니다: " + service);
+        }
+        return new EcsScaling(targets.get(0).minCapacity(), targets.get(0).maxCapacity());
+    }
+
+    private static String scalingResourceId(String cluster, String service) {
+        return "service/" + cluster + "/" + service;
     }
 
     @Override
@@ -70,8 +91,11 @@ class AwsCloudGateway implements CloudGateway, AutoCloseable {
     }
 
     @Override
-    public void updateDesiredCount(String cluster, String service, int desiredCount) {
-        ecs.updateService(r -> r.cluster(cluster).service(service).desiredCount(desiredCount));
+    public void setEcsMaxCapacity(String cluster, String service, int maxCapacity) {
+        // 이미 등록된 대상은 보내지 않은 값이 그대로 남는다 — 최소 수를 보내지 않아 그새 바뀐 값도 덮어쓰지 않는다.
+        appScaling.registerScalableTarget(r -> r.serviceNamespace(ServiceNamespace.ECS)
+                .resourceId(scalingResourceId(cluster, service))
+                .scalableDimension(ScalableDimension.ECS_SERVICE_DESIRED_COUNT).maxCapacity(maxCapacity));
     }
 
     @Override
@@ -92,6 +116,7 @@ class AwsCloudGateway implements CloudGateway, AutoCloseable {
     @Override
     public void close() {
         ecs.close();
+        appScaling.close();
         autoScaling.close();
         ec2.close();
         elb.close();

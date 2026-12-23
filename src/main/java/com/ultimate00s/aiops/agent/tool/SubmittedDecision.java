@@ -85,7 +85,7 @@ public record SubmittedDecision(String diagnosis, String action, Map<String, Obj
         switch (action) {
             case NO_ACTION -> {
             }
-            case ECS_SCALE_OUT -> out.put("desiredCount", requiredInt(params, "desiredCount"));
+            case ECS_SET_MAX -> out.put("maxCapacity", requiredInt(params, "maxCapacity"));
             case ECS_STOP_TASK -> out.put("taskArn", requiredParam(params, "taskArn"));
             case ASG_SET_DESIRED -> {
                 out.put("name", requiredParam(params, "name"));

@@ -9,6 +9,7 @@ import com.ultimate00s.aiops.agent.policy.PolicyValidator.Verdict;
 import com.ultimate00s.aiops.agent.tool.SubmittedDecision;
 import com.ultimate00s.aiops.config.AiopsProperties;
 import com.ultimate00s.aiops.config.AiopsProperties.Rule;
+import com.ultimate00s.aiops.config.AiopsProperties.Target;
 import com.ultimate00s.aiops.decision.domain.Decision;
 import com.ultimate00s.aiops.decision.domain.Decision.Action;
 import com.ultimate00s.aiops.decision.domain.Decision.DecidedBy;
@@ -236,7 +237,7 @@ class AgentIncidentHandler implements IncidentHandler {
     private void perform(Draft d, SubmittedDecision s, ActionType type) {
         var ecs = props.aws().ecs();
         switch (type) {
-            case ECS_SCALE_OUT -> cloud.updateDesiredCount(ecs.cluster(), ecs.service(), s.intParam("desiredCount"));
+            case ECS_SET_MAX -> cloud.setEcsMaxCapacity(ecs.cluster(), ecs.service(), s.intParam("maxCapacity"));
             case ECS_STOP_TASK -> cloud.stopTask(ecs.cluster(), s.stringParam("taskArn"), "AIOps 판단 " + d.id);
             case ASG_SET_DESIRED -> cloud.setDesiredCapacity(s.stringParam("name"), s.intParam("desiredCapacity"));
             case EC2_REBOOT -> cloud.rebootInstance(s.stringParam("instanceId"));
@@ -247,8 +248,9 @@ class AgentIncidentHandler implements IncidentHandler {
     /** 조치가 성공한 뒤의 확인. 실패해도 조치 자체는 성공이므로 예외를 올리지 않고 타임라인에 남긴다. */
     private void verify(IncidentEvent event, Draft d) {
         try {
-            Thread.sleep(props.policy().verifyDelay());
-            Map<String, Rule> rules = props.policy().targets().get(event.target()).rules();
+            Target target = props.policy().targets().get(event.target());
+            Thread.sleep(target.verifyDelay() == null ? props.policy().verifyDelay() : target.verifyDelay());
+            Map<String, Rule> rules = target.rules();
             if (event.kind() == Kind.SCALE_IN) {
                 verifyScaleIn(d, rules);
                 return;
