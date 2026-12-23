@@ -203,7 +203,7 @@ class AlertWebhookTests {
 
     @Test
     void cpuBreachAlonePasses() throws Exception {
-        set("cpu_high", 0.71);
+        set("cpu_high", 0.21);
         fire(WAS).andExpect(status().isAccepted());
         assertThat(events()).singleElement().extracting(IncidentEvent::title).isEqualTo("WAS CPU 임계치 초과");
         assertThat(handler.handled).hasSize(1);
@@ -335,10 +335,10 @@ class AlertWebhookTests {
     // 경계 행의 값은 부동소수점으로도 정확히 허용 폭의 끝이 되는 값이다.
     @ParameterizedTest
     @CsvSource({
-            // 기준 1.2 (1 이상 — 상대 폭): 1.15배 · 정확히 1.2배 · 1.3배
-            "cpu_high, 1.54, 1.666, 1", "cpu_high, 1.54, 1.708, 1", "cpu_high, 1.54, 1.792, 2",
+            // 기준 1.0 (1 이상 — 상대 폭): 1.15배 · 정확히 1.2배 · 1.3배
+            "cpu_high, 0.4, 0.43, 1", "cpu_high, 0.4, 0.44, 1", "cpu_high, 0.4, 0.46, 2",
             // 기준 2.0 (상대 폭): 2.3 · 2.6
-            "cpu_high, 2.1, 2.31, 1", "cpu_high, 2.1, 2.52, 2",
+            "cpu_high, 0.6, 0.66, 1", "cpu_high, 0.6, 0.72, 2",
             // 임계 근처, 기준 0.0125 (1 미만 — 절대 폭): 0.01875 · 0.12 · 0.23
             "error_5xx, 0.02025, 0.020375, 1", "error_5xx, 0.02025, 0.0224, 1", "error_5xx, 0.02025, 0.0246, 2"})
     void scoreRiseWithinMarginIsSuppressed(String rule, double before, double after, int judgements)
@@ -367,11 +367,11 @@ class AlertWebhookTests {
 
     @Test
     void totalScoreRiseIsJudgedAgainEvenWhenEachRuleIsWithinMargin() throws Exception {
-        set("cpu_high", 0.77); // 기여 0.1
+        set("cpu_high", 0.22); // 기여 0.1
         set("error_5xx", 0.022); // 0.1
         fire(WAS);
         judged(Outcome.NO_ACTION, minutesAgo(10));
-        set("cpu_high", 0.875); // 0.25
+        set("cpu_high", 0.25); // 0.25
         set("error_5xx", 0.025); // 0.25
         fire(WAS);
         assertThat(handler.handled).hasSize(2);
@@ -392,7 +392,7 @@ class AlertWebhookTests {
     void ruleBreachedByMergeDuringJudgementIsJudgedAgain() throws Exception {
         set("cpu_high", 1.5);
         fire(WAS);
-        set("cpu_high", 0.5);
+        set("cpu_high", 0.1);
         set("error_5xx", 0.021);
         fire(WAS); // 판단 중 병합
         judged(Outcome.NO_ACTION, minutesAgo(10));
@@ -432,7 +432,7 @@ class AlertWebhookTests {
         set("cpu_high", 1.5);
         fire(WAS);
         judged(Outcome.NO_ACTION, minutesAgo(10));
-        set("cpu_high", 0.5);
+        set("cpu_high", 0.1);
         set("error_5xx", 0.021);
         fire(WAS);
         assertThat(handler.handled).hasSize(2);
