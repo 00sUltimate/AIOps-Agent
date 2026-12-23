@@ -71,7 +71,7 @@ class AgentIncidentHandlerTests {
     static final MongoDBContainer MONGO = new MongoDBContainer("mongo:7");
 
     static final String WAS = "ecs:was-api";
-    static final String CPU_PROMQL = "avg(process_cpu_usage{application=\"was-api\"})";
+    static final String CPU_PROMQL = "avg(process_cpu_usage{job=\"was\"})";
 
     @Autowired AiopsProperties props;
     @Autowired MongoTemplate mongo;
