@@ -93,6 +93,31 @@ class AgentToolsTests {
     }
 
     @Test
+    void queryLogsOmitsStackTraceSoEveryMessageFits() {
+        for (int i = 0; i < 5; i++) {
+            mongo.insert(new Document("timestamp", Date.from(Instant.now())).append("level", "ERROR")
+                    .append("message", "request failed #" + i).append("stack_trace", "at Frame.run ".repeat(1000)
+                            .substring(0, 8000)), "app_logs");
+        }
+        String out = tools.execute("query_logs", "{\"minutes\":5}");
+        assertThat(out).contains("request failed #0", "request failed #1", "request failed #2",
+                "request failed #3", "request failed #4").doesNotContain("stack_trace").doesNotContain("Frame.run");
+    }
+
+    @Test
+    void queryLogsFindsExceptionSummaryMergedIntoMessage() {
+        mongo.insert(new Document("timestamp", Date.from(Instant.now())).append("level", "ERROR")
+                .append("message", "request failed | java.net.SocketTimeoutException: Read timed out")
+                .append("stack_trace", "at Frame.run"), "app_logs");
+        log("app_logs", "ERROR", "unrelated", 1);
+
+        String out = tools.execute("query_logs", "{\"minutes\":5,\"contains\":\"SocketTimeoutException\"}");
+
+        assertThat(out).contains("request failed | java.net.SocketTimeoutException")
+                .doesNotContain("unrelated").doesNotContain("Frame.run");
+    }
+
+    @Test
     void queryLogsRegexMetacharactersAreLiteral() {
         log("app_logs", "ERROR", "anything", 1);
         assertThat(tools.execute("query_logs", "{\"minutes\":10,\"contains\":\".*\"}")).isEqualTo("[]");
