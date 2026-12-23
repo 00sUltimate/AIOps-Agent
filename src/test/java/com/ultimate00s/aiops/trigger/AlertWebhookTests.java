@@ -190,7 +190,7 @@ class AlertWebhookTests {
     // 수집 설정의 WAS job 은 was 이고 application 라벨은 붙지 않는다.
     @Test
     void wasCpuRuleReadsServiceAverageOfWasScrapeJob() {
-        assertThat(promql(WAS, "cpu_high")).isEqualTo("avg(process_cpu_usage{job=\"was\"})");
+        assertThat(promql(WAS, "cpu_high")).isEqualTo("avg(avg_over_time(process_cpu_usage{job=\"was\"}[1m]) * system_cpu_count{job=\"was\"}) / 0.5");
     }
 
     @Test
