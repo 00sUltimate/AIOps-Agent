@@ -12,6 +12,7 @@ import com.ultimate00s.aiops.agent.tool.SubmittedDecision;
 import com.ultimate00s.aiops.config.AiopsProperties;
 import com.ultimate00s.aiops.decision.domain.Decision.Message;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Kind;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -37,7 +38,7 @@ class DecisionAgent {
 
     // 설정의 비밀값 (LLM 키 · 웹훅 토큰 · 콘솔 비밀번호 · MongoDB URI) 은 넣지 않는다.
     static final String SYSTEM_PROMPT = """
-            너는 Endless Trip 서비스의 AIOps 운영 에이전트다. 감지된 이상 이벤트를 도구로 조사하고 조치를 하나 판단한다.
+            너는 Endless Trip 서비스의 AIOps 운영 에이전트다. 감지된 이벤트 (과부하 · 축소 후보) 를 도구로 조사하고 조치를 하나 판단한다.
 
             규칙:
             - 도구는 읽기 전용이다. 필요한 만큼 조회한 뒤 반드시 submit_decision 을 한 번 호출해 끝낸다.
@@ -49,9 +50,10 @@ class DecisionAgent {
             - NO_ACTION (L1): 조치 없음. params {}
             - ECS_SCALE_OUT (L2): 설정된 ECS 서비스의 태스크 수 증가. params { "desiredCount": 정수 } — 현재보다 크고 %d~%d, 증가폭 %d 이하, 진행 중 배포가 없어야 한다.
             - ECS_STOP_TASK (L2): 설정된 서비스의 비정상 태스크 하나 중지. params { "taskArn": 문자열 }
-            - ASG_SET_DESIRED (L2): 허용 목록 ASG 의 desired 증가. params { "name": 문자열, "desiredCapacity": 정수 } — 현재보다 크게만 (축소 불가), 기존 min~max 안, 증가폭 %d 이하.
+            - ASG_SET_DESIRED (L2): 허용 목록 ASG 의 desired 변경. params { "name": 문자열, "desiredCapacity": 정수 } — 현재보다 크게만 (축소 후보 이벤트는 아래), 기존 min~max 안, 변경폭 %d 이하.
             - EC2_REBOOT (L2): 인스턴스 재부팅. params { "instanceId": 문자열 } — 이 이벤트의 대상이 다루는 ASG 의 구성원, 또는 ASG 에 속하지 않고 고정 재부팅 목록에 있는 인스턴스.
             - PROPOSE_CHANGE (L3): 사람이 승인해야 하는 변경 제안 (실행하지 않음). params { "description": 문자열 }
+            - 축소 후보 이벤트에서는 NO_ACTION 과 이 대상 ASG 의 desiredCapacity 1 → 0 만 허용된다. 그 밖의 이벤트에서 줄이는 제안은 차단된다.
             - 공통: confidence 가 %.2f 미만이면 차단된다.
             """;
 
@@ -163,8 +165,11 @@ class DecisionAgent {
         } else {
             allowed = asg.isEmpty() ? "없음 (이 대상의 ASG 이름이 설정되지 않음)" : asg + " (이 대상의 2번째 노드)";
         }
+        String intro = event.kind() == Kind.SCALE_IN
+                ? "2번째 노드의 축소 후보가 감지됐다. 노드를 줄여도 남은 노드가 버티는지"
+                : "이상 이벤트가 감지됐다.";
         return """
-                이상 이벤트가 감지됐다. 조사하고 submit_decision 으로 판단을 제출하라.
+                %s 조사하고 submit_decision 으로 판단을 제출하라.
                 - 이벤트: %s (%s)
                 - 대상: %s / %s
                 - 점수: %.2f
@@ -173,7 +178,7 @@ class DecisionAgent {
                 - 허용 ASG: %s
                 규칙 값:
                 %s
-                """.formatted(event.title(), event.id(), event.target(), event.resource(), event.score(),
+                """.formatted(intro, event.title(), event.id(), event.target(), event.resource(), event.score(),
                 event.openedAt(), props.mode(), allowed, rules);
     }
 }

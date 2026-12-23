@@ -44,6 +44,14 @@ public class ThresholdEvaluator {
         return new Evaluation(List.copyOf(results), score, score >= PASS_SCORE || criticalBreached, allEmpty, title);
     }
 
+    /** 축소 규칙 판정: 모든 규칙에 값이 있고 모두 임계 미만일 때만 통과한다 (규칙이 없어도 불통과). 점수 · 제목은 없다. */
+    public Evaluation evaluateScaleIn(Map<String, Rule> rules) {
+        List<RuleResult> results = rules.entrySet().stream().map(e -> evaluate(e.getKey(), e.getValue())).toList();
+        boolean passed = !results.isEmpty()
+                && results.stream().allMatch(r -> r.value() != null && r.value() < r.threshold());
+        return new Evaluation(results, 0, passed, results.stream().allMatch(r -> r.value() == null), null);
+    }
+
     /** 규칙 하나가 점수에 보태는 몫. */
     static double contribution(RuleResult result, double weight) {
         // 임계값 0 인 규칙은 비율을 정의할 수 없어 점수에서 뺀다 (critical 판정에는 쓰인다).

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ultimate00s.aiops.agent.AgentFakes;
 import com.ultimate00s.aiops.agent.AgentFakes.FakeCloud;
+import com.ultimate00s.aiops.agent.AgentFakes.FakeMetrics;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway.AsgInstance;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway.AsgState;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway.EcsService;
@@ -16,6 +17,11 @@ import com.ultimate00s.aiops.config.AiopsProperties.Ecs;
 import com.ultimate00s.aiops.config.AiopsProperties.Policy;
 import com.ultimate00s.aiops.config.AiopsProperties.Target;
 import com.ultimate00s.aiops.decision.domain.Decision.Mode;
+import com.ultimate00s.aiops.config.AiopsProperties.Rule;
+import com.ultimate00s.aiops.trigger.application.ThresholdEvaluator;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Kind;
+import com.ultimate00s.aiops.trigger.domain.Severity;
+import com.ultimate00s.aiops.trigger.domain.Unit;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,13 +31,17 @@ class PolicyValidatorTests {
 
     static final String TARGET = "ecs:was-api";
     static final String UNSET_TARGET = "postgres:main";
+    static final String DATA_TARGET = "redis:main";
 
     FakeCloud cloud;
+    FakeMetrics metrics;
     AiopsProperties props;
 
     @BeforeEach
     void setUp() {
         cloud = new FakeCloud();
+        metrics = new FakeMetrics();
+        metrics.values.putAll(Map.of("a", 0.3, "b", 0.4));
         cloud.asgs.put("asg-a", new AsgState("asg-a", 1, 4, 2, List.of(new AsgInstance("i-member", "InService",
                 "Healthy"))));
         props = AgentFakes.unitProps(Mode.AUTO);
@@ -39,8 +49,29 @@ class PolicyValidatorTests {
         props = AgentFakes.withPolicy(props, new Policy(policy.aiCallsPerHourLimit(), policy.minConfidence(),
                 policy.activeDecisionWindow(), policy.rejudgeSuppressWindow(), policy.rejudgeScoreMargin(),
                 policy.verifyDelay(),
-                Map.of(TARGET, new Target("r", false, null, null, Map.of()),
-                        UNSET_TARGET, new Target("r", false, null, "", Map.of()))));
+                Map.of(TARGET, new Target("r", false, null, null, Map.of(), Map.of()),
+                        UNSET_TARGET, new Target("r", false, null, "", Map.of(), Map.of()),
+                        DATA_TARGET, new Target("r", false, null, "asg-data", Map.of(), Map.of("a", rule("a"), "b", rule("b"))))));
+    }
+
+    static Rule rule(String promql) {
+        return new Rule(promql, promql, 0.5, 1.0, Severity.WARNING, Unit.PERCENT);
+    }
+
+    PolicyValidator validator() {
+        return new PolicyValidator(props, cloud, new ThresholdEvaluator(metrics));
+    }
+
+    List<String> checkData(Kind kind, int current, String action, Map<String, Object> params) {
+        props = AgentFakes.withAws(props, new Aws(props.aws().ecs(), "", new Asg(List.of("asg-a", "asg-data"), 1),
+                List.of("i-ok")));
+        cloud.asgs.put("asg-data", new AsgState("asg-data", 0, 1, current, List.of()));
+        return validator().check(DATA_TARGET, kind, decision(action, params, 0.9)).violations();
+    }
+
+    List<String> checkScaleIn(int current, int desired) {
+        return checkData(Kind.SCALE_IN, current, "ASG_SET_DESIRED",
+                Map.of("name", "asg-data", "desiredCapacity", desired));
     }
 
     static SubmittedDecision decision(String action, Map<String, Object> params, double confidence) {
@@ -48,12 +79,12 @@ class PolicyValidatorTests {
     }
 
     PolicyValidator.Verdict check(String action, Map<String, Object> params) {
-        return new PolicyValidator(props, cloud).check(TARGET, decision(action, params, 0.9));
+        return validator().check(TARGET, Kind.OVERLOAD, decision(action, params, 0.9));
     }
 
     @Test
     void noActionPassesAtL1() {
-        assertThat(new PolicyValidator(props, cloud).check(TARGET, decision("NO_ACTION", Map.of(), 0.1)))
+        assertThat(validator().check(TARGET, Kind.OVERLOAD, decision("NO_ACTION", Map.of(), 0.1)))
                 .satisfies(v -> {
                     assertThat(v.passed()).isTrue();
                     assertThat(v.level()).isEqualTo("L1");
@@ -69,10 +100,10 @@ class PolicyValidatorTests {
 
     @Test
     void lowConfidenceBlocksAndEnoughPasses() {
-        var p = new PolicyValidator(props, cloud);
-        assertThat(p.check(TARGET, decision("PROPOSE_CHANGE", Map.of("description", "x"), 0.59)).violations())
+        var p = validator();
+        assertThat(p.check(TARGET, Kind.OVERLOAD, decision("PROPOSE_CHANGE", Map.of("description", "x"), 0.59)).violations())
                 .containsExactly(LOW_CONFIDENCE);
-        var ok = p.check(TARGET, decision("PROPOSE_CHANGE", Map.of("description", "x"), 0.6));
+        var ok = p.check(TARGET, Kind.OVERLOAD, decision("PROPOSE_CHANGE", Map.of("description", "x"), 0.6));
         assertThat(ok.passed()).isTrue();
         assertThat(ok.level()).isEqualTo("L3");
     }
@@ -113,8 +144,8 @@ class PolicyValidatorTests {
 
     @Test
     void unsetAsgTargetCannotRebootUnownedMember() {
-        var v = new PolicyValidator(props, cloud)
-                .check(UNSET_TARGET, decision("EC2_REBOOT", Map.of("instanceId", "i-member"), 0.9));
+        var v = validator()
+                .check(UNSET_TARGET, Kind.OVERLOAD, decision("EC2_REBOOT", Map.of("instanceId", "i-member"), 0.9));
         assertThat(v.violations()).containsExactly(INSTANCE_NOT_ALLOWED);
     }
 
@@ -160,5 +191,52 @@ class PolicyValidatorTests {
         assertThat(check("EC2_REBOOT", Map.of("instanceId", "i-member")).passed()).isTrue();
         assertThat(check("EC2_REBOOT", Map.of("instanceId", "i-stranger")).violations())
                 .containsExactly(INSTANCE_NOT_ALLOWED);
+    }
+
+    @Test
+    void scaleInEventAllowsOnlyOneToZeroOfOwnAsg() {
+        assertThat(checkScaleIn(1, 0)).isEmpty();
+        assertThat(checkScaleIn(0, 1)).containsExactly(NOT_SCALE_IN);
+        assertThat(checkScaleIn(1, 1)).containsExactly(NOT_SCALE_IN);
+        assertThat(checkScaleIn(0, 0)).containsExactly(NOT_SCALE_IN);
+        assertThat(checkData(Kind.SCALE_IN, 1, "ASG_SET_DESIRED", Map.of("name", "asg-a", "desiredCapacity", 0)))
+                .containsExactly(ASG_NOT_ALLOWED);
+    }
+
+    @Test
+    void overloadEventRejectsScaleInEvenWhenScaleInRulesPass() {
+        assertThat(checkData(Kind.OVERLOAD, 1, "ASG_SET_DESIRED", Map.of("name", "asg-data", "desiredCapacity", 0)))
+                .containsExactly(SCALE_IN_NOT_ALLOWED);
+    }
+
+    @Test
+    void scaleInEventRejectsEveryOtherAction() {
+        assertThat(checkData(Kind.SCALE_IN, 1, "ECS_SCALE_OUT", Map.of("desiredCount", 3)))
+                .containsExactly(NOT_SCALE_IN);
+        assertThat(checkData(Kind.SCALE_IN, 1, "ECS_STOP_TASK", Map.of("taskArn", "arn:task/1")))
+                .containsExactly(NOT_SCALE_IN);
+        assertThat(checkData(Kind.SCALE_IN, 1, "EC2_REBOOT", Map.of("instanceId", "i-ok")))
+                .containsExactly(NOT_SCALE_IN);
+        assertThat(checkData(Kind.SCALE_IN, 1, "PROPOSE_CHANGE", Map.of("description", "x")))
+                .containsExactly(NOT_SCALE_IN);
+        assertThat(checkData(Kind.SCALE_IN, 1, "NO_ACTION", Map.of())).isEmpty();
+    }
+
+    @Test
+    void scaleInNeedsEveryRuleBelowThresholdNow() {
+        metrics.values.put("b", 0.5); // 임계와 같으면 미만이 아니다
+        assertThat(checkScaleIn(1, 0)).containsExactly(SCALE_IN_RULES_NOT_MET);
+        metrics.values.remove("b");
+        assertThat(checkScaleIn(1, 0)).containsExactly(SCALE_IN_RULES_NOT_MET);
+        metrics.failure = () -> new IllegalStateException("prometheus down");
+        assertThat(checkScaleIn(1, 0)).containsExactly(STATE_UNAVAILABLE);
+    }
+
+    @Test
+    void scaleInOfTargetWithoutOwnAsgIsNotAllowed() {
+        cloud.asgs.put("asg-a", new AsgState("asg-a", 0, 1, 1, List.of()));
+        assertThat(validator().check(TARGET, Kind.SCALE_IN,
+                decision("ASG_SET_DESIRED", Map.of("name", "asg-a", "desiredCapacity", 0), 0.9)).violations())
+                .containsExactly(SCALE_IN_NOT_ALLOWED);
     }
 }

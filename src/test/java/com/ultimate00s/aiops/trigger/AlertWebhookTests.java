@@ -483,7 +483,7 @@ class AlertWebhookTests {
         set("cpu_high", 1.5);
         Instant old = Instant.now().minus(1, ChronoUnit.HOURS); // window(15m) 보다 오래됨
         mongo.insert(new IncidentEvent("EVT-OLD", WAS, "ECS / WAS", "old", List.of(), 1.0, Status.OPEN, null, old, old,
-                null, null));
+                null, null, null));
         fire(WAS);
         assertThat(mongo.findById("EVT-OLD", IncidentEvent.class)).satisfies(e -> {
             assertThat(e.status()).isEqualTo(Status.CLOSED);

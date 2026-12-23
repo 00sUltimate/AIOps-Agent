@@ -18,7 +18,15 @@ public record IncidentEvent(
         Instant openedAt,
         Instant lastFiredAt,
         Instant closedAt,
-        Judged judged) {
+        Judged judged,
+        Kind kind) {
+
+    // kind 필드가 생기기 전에 저장된 이벤트는 모두 과부하다.
+    public IncidentEvent {
+        kind = kind == null ? Kind.OVERLOAD : kind;
+    }
+
+    public enum Kind { OVERLOAD, SCALE_IN }
 
     public enum Status { OPEN, DECIDED, CLOSED, SUPPRESSED }
 

@@ -8,12 +8,13 @@ function tile(name, value, note) {
   return t;
 }
 
-function ruleTable(rules) {
+// 축소 규칙은 가중치 · 심각도를 판정에 쓰지 않아 그 열을 뺀다
+function ruleTable(rules, scaleIn = false) {
   const entries = Object.entries(rules ?? {});
   if (!entries.length) return h("p", "none", "규칙이 없습니다");
   const t = h("table", "pol-rules");
   const head = h("tr");
-  for (const c of ["규칙", "임계", "가중치", "심각도"]) head.append(h("th", null, c, { scope: "col" }));
+  for (const c of scaleIn ? ["규칙", "임계 (미만이어야 통과)"] : ["규칙", "임계", "가중치", "심각도"]) head.append(h("th", null, c, { scope: "col" }));
   const thead = h("thead");
   thead.append(head);
   const body = h("tbody");
@@ -21,11 +22,11 @@ function ruleTable(rules) {
     const tr = h("tr");
     const n = h("td");
     n.append(h("span", "r-title", r.title ?? name), h("span", "r-code", name));
-    const sev = h("td", null, label(SEVERITY, r.severity) ?? "—");
-    tr.append(n, h("td", "mono-cell", fmtValue(r.threshold, r.unit)), h("td", "mono-cell", r.weight == null ? "—" : String(r.weight)), sev);
+    tr.append(n, h("td", "mono-cell", fmtValue(r.threshold, r.unit)));
+    if (!scaleIn) tr.append(h("td", "mono-cell", r.weight == null ? "—" : String(r.weight)), h("td", null, label(SEVERITY, r.severity) ?? "—"));
     // PromQL 은 길어서 접어 둔다
     const q = h("tr", "pol-q");
-    const qc = h("td", null, null, { colspan: "4" });
+    const qc = h("td", null, null, { colspan: scaleIn ? "2" : "4" });
     const det = h("details");
     det.append(h("summary", null, "PromQL 보기"), h("pre", null, r.promql ?? "—"));
     qc.append(det);
@@ -52,6 +53,9 @@ function targetCard(name, t) {
   c.append(head, kv);
   if (t.alertOnly) c.append(h("p", "hint", "알림만 받는 대상입니다. 규칙 검사 · 판단을 하지 않습니다."));
   c.append(ruleTable(t.rules));
+  if (Object.keys(t.scaleInRules ?? {}).length) {
+    c.append(h("p", "hint", "축소 규칙 — 모두 값이 있고 임계 미만일 때만 2번째 노드를 줄입니다."), ruleTable(t.scaleInRules, true));
+  }
   return c;
 }
 

@@ -30,8 +30,10 @@ import com.ultimate00s.aiops.decision.domain.Decision.Mode;
 import com.ultimate00s.aiops.decision.domain.Decision.TimelineEntry;
 import com.ultimate00s.aiops.decision.domain.DecisionRepository;
 import com.ultimate00s.aiops.decision.domain.Outcome;
+import com.ultimate00s.aiops.trigger.application.ThresholdEvaluator;
 import com.ultimate00s.aiops.trigger.domain.EventRepository;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Kind;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Status;
 import com.ultimate00s.aiops.trigger.domain.RuleResult;
 import com.ultimate00s.aiops.trigger.domain.Severity;
@@ -99,7 +101,7 @@ class AgentIncidentHandlerTests {
     AgentIncidentHandler handler(AiopsProperties p, DecisionRepository repo) {
         AgentTools tools = new AgentTools(p, metrics, cloud, mongo, repo, json, clock);
         return new AgentIncidentHandler(p, new DecisionAgent(p, llm, tools, json, clock),
-                new PolicyValidator(p, cloud), cloud, metrics, repo, events, clock);
+                new PolicyValidator(p, cloud, new ThresholdEvaluator(metrics)), cloud, metrics, repo, events, clock);
     }
 
     AgentIncidentHandler handler(AiopsProperties p) {
@@ -119,7 +121,7 @@ class AgentIncidentHandlerTests {
         IncidentEvent e = new IncidentEvent(events.nextId(at), target, "ECS / WAS", "WAS CPU 임계치 초과",
                 List.of(new RuleResult("cpu_high", "WAS CPU 임계치 초과", 0.89, 0.7, Severity.WARNING, Unit.PERCENT,
                         true)),
-                1.2, Status.OPEN, null, at, at, null, null);
+                1.2, Status.OPEN, null, at, at, null, null, null);
         events.insert(e);
         return e;
     }
@@ -320,13 +322,18 @@ class AgentIncidentHandlerTests {
 
     /** 판단 직후 검사와 실행 직전 재검사 사이 (IN_PROGRESS 저장 시점) 에 AWS 상태를 바꾼다. */
     Decision handleWithChangeBeforeRecheck(AiopsProperties p, String action, String params, Runnable change) {
+        return handleWithChangeBeforeRecheck(p, openEvent(), action, params, change);
+    }
+
+    Decision handleWithChangeBeforeRecheck(AiopsProperties p, IncidentEvent event, String action, String params,
+            Runnable change) {
         DecisionRepository repo = mock(DecisionRepository.class, AdditionalAnswers.delegatesTo(decisions));
         doAnswer(inv -> {
             change.run();
             return AdditionalAnswers.delegatesTo(decisions).answer(inv);
         }).when(repo).insert(any());
         llm.submit(submit(action, params, 0.9));
-        handler(p, repo).handle(openEvent());
+        handler(p, repo).handle(event);
         Decision d = only();
         assertThat(cloud.executions).isEmpty();
         assertThat(d.outcome()).isEqualTo(Outcome.POLICY_BLOCKED);
@@ -356,6 +363,75 @@ class AgentIncidentHandlerTests {
                 () -> cloud.asgs.put("asg-a", new AsgState("asg-a", 1, 4, 4, List.of())));
 
         assertThat(d.policy().violations()).containsExactly(PolicyValidator.SCALE_IN_NOT_ALLOWED);
+    }
+
+    static final String REDIS = "redis:main";
+    static final String TO_ZERO = "{\"name\":\"asg-unlisted\",\"desiredCapacity\":0}";
+
+    /** redis:main 의 2번째 노드가 떠 있고 축소 규칙이 모두 임계 미만인 상태. */
+    AiopsProperties idleRedis() {
+        cloud.asgs.put("asg-unlisted", new AsgState("asg-unlisted", 0, 1, 1, List.of()));
+        props.policy().targets().get(REDIS).scaleInRules().values()
+                .forEach(r -> metrics.values.put(r.promql(), r.threshold() / 2));
+        Aws aws = props.aws();
+        return AgentFakes.withAws(props, new Aws(aws.ecs(), aws.targetGroupArn(),
+                new Asg(List.of("asg-a", "asg-unlisted"), 1), aws.rebootableInstanceIds()));
+    }
+
+    IncidentEvent openScaleIn() {
+        Instant at = Instant.now().minusSeconds(3);
+        IncidentEvent e = new IncidentEvent(events.nextId(at), REDIS, "Redis", "Redis 저사용 (축소 후보)", List.of(), 0,
+                Status.OPEN, null, at, at, null, null, Kind.SCALE_IN);
+        events.insert(e);
+        return e;
+    }
+
+    void breakScaleInRule() {
+        metrics.values.remove(props.policy().targets().get(REDIS).scaleInRules().get("repl_lag").promql());
+    }
+
+    @Test
+    void autoScaleInExecutesAndVerifiesRemainingNodeAgainstOverloadRules() {
+        AiopsProperties p = idleRedis();
+        metrics.values.put(p.policy().targets().get(REDIS).rules().get("cpu_high").promql(), 0.3);
+        llm.submit(submit("ASG_SET_DESIRED", TO_ZERO, 0.9));
+
+        handler(p).handle(openScaleIn());
+
+        Decision d = only();
+        assertThat(cloud.executions).containsExactly("SetDesiredCapacity asg-unlisted 0");
+        assertThat(d.outcome()).isEqualTo(Outcome.EXECUTED);
+        assertThat(d.verification()).singleElement().satisfies(v -> {
+            assertThat(v.name()).isEqualTo("Redis 호스트 CPU 임계치 초과");
+            assertThat(v.after()).isEqualTo("30%");
+            assertThat(v.improved()).isTrue();
+        });
+    }
+
+    @Test
+    void scaleInRulesAreEvaluatedAgainRightAfterJudgement() {
+        AiopsProperties p = AgentFakes.withMode(idleRedis(), Mode.DRY_RUN);
+        breakScaleInRule();
+        llm.submit(submit("ASG_SET_DESIRED", TO_ZERO, 0.9));
+
+        handler(p).handle(openScaleIn());
+
+        assertThat(only().outcome()).isEqualTo(Outcome.POLICY_BLOCKED);
+        assertThat(only().policy().violations()).containsExactly(PolicyValidator.SCALE_IN_RULES_NOT_MET);
+    }
+
+    @Test
+    void scaleInRulesAreEvaluatedAgainRightBeforeExecution() {
+        Decision d = handleWithChangeBeforeRecheck(idleRedis(), openScaleIn(), "ASG_SET_DESIRED", TO_ZERO,
+                this::breakScaleInRule);
+        assertThat(d.policy().violations()).containsExactly(PolicyValidator.SCALE_IN_RULES_NOT_MET);
+    }
+
+    @Test
+    void scaleInEventClosedByOverloadIsNotExecuted() {
+        Decision d = handleWithChangeBeforeRecheck(idleRedis(), openScaleIn(), "ASG_SET_DESIRED", TO_ZERO,
+                () -> events.closeOpenScaleIn(REDIS, Instant.now()));
+        assertThat(d.policy().violations()).containsExactly(PolicyValidator.EVENT_CLOSED);
     }
 
     @Test

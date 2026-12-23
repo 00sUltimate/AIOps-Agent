@@ -54,22 +54,36 @@ aiops:
       # 데이터 계층. asg 는 2번째 노드 ASG 이름이고 aws.asg.names 에도 있어야 한다. 비면 그 계층의 ASG 조정 제안을 막는다.
       # 비율은 1 을 넘지 못해 warning 점수로는 통과할 수 없으므로 임계 초과만으로 통과하는 critical 을 쓴다.
       # 노드가 둘이면 가장 바쁜 노드를 본다 (max by instance).
+      # scale-in-rules: 모든 규칙에 값이 있고 모두 임계 미만일 때만 2번째 노드를 줄인다 (weight · severity 는 쓰지 않는다).
+      # 임계는 부하 측정 전의 임시값이다. 합은 두 노드가 모두 수집될 때만 값이 있고, 복제 지연은 복제본이 붙어 있을 때만 값이 있다.
       "[postgres:main]":
         resource: "PostgreSQL / PgBouncer"
         asg: ${AIOPS_POSTGRES_ASG_NAME:}
         rules:
           conn_high:   { title: "PostgreSQL 연결 포화", promql: "max(sum by (instance) (pg_stat_activity_count) / max by (instance) (pg_settings_max_connections))", threshold: 0.8, weight: 1.0, severity: critical, unit: percent }
           cpu_high:    { title: "PostgreSQL 호스트 CPU 임계치 초과", promql: "max(1 - avg by (instance) (rate(node_cpu_seconds_total{role=\"postgres\", mode=\"idle\"}[2m])))", threshold: 0.75, weight: 1.0, severity: critical, unit: percent }
+        scale-in-rules:
+          cpu_sum:     { title: "PostgreSQL 두 노드 CPU 합", promql: "sum(1 - avg by (instance) (rate(node_cpu_seconds_total{role=\"postgres\", mode=\"idle\"}[2m]))) and count(avg by (instance) (rate(node_cpu_seconds_total{role=\"postgres\", mode=\"idle\"}[2m]))) >= 2", threshold: 0.4, weight: 1.0, severity: warning, unit: percent }
+          # 줄이면 남은 노드 하나가 두 노드의 연결을 모두 받는다.
+          conn_sum:    { title: "PostgreSQL 두 노드 연결 합", promql: "sum(pg_stat_activity_count) / min(pg_settings_max_connections) and count(count by (instance) (pg_stat_activity_count)) >= 2", threshold: 0.5, weight: 1.0, severity: warning, unit: percent }
+          repl_lag:    { title: "PostgreSQL 복제 지연", promql: "max(pg_replication_lag_seconds and pg_replication_is_replica == 1)", threshold: 10, weight: 1.0, severity: warning, unit: seconds }
       "[redis:main]":
         resource: "Redis / Sentinel"
         asg: ${AIOPS_REDIS_ASG_NAME:}
         rules:
           cpu_high:    { title: "Redis 호스트 CPU 임계치 초과", promql: "max(1 - avg by (instance) (rate(node_cpu_seconds_total{role=\"redis\", mode=\"idle\"}[2m])))", threshold: 0.75, weight: 1.0, severity: critical, unit: percent }
+        scale-in-rules:
+          cpu_sum:     { title: "Redis 두 노드 CPU 합", promql: "sum(1 - avg by (instance) (rate(node_cpu_seconds_total{role=\"redis\", mode=\"idle\"}[2m]))) and count(avg by (instance) (rate(node_cpu_seconds_total{role=\"redis\", mode=\"idle\"}[2m]))) >= 2", threshold: 0.4, weight: 1.0, severity: warning, unit: percent }
+          repl_lag:    { title: "Redis 복제 지연", promql: "max(redis_connected_slave_lag_seconds)", threshold: 10, weight: 1.0, severity: warning, unit: seconds }
       "[mongodb:main]":
         resource: "MongoDB"
         asg: ${AIOPS_MONGODB_ASG_NAME:}
         rules:
           cpu_high:    { title: "MongoDB 호스트 CPU 임계치 초과", promql: "max(1 - avg by (instance) (rate(node_cpu_seconds_total{role=\"mongodb\", mode=\"idle\"}[2m])))", threshold: 0.75, weight: 1.0, severity: critical, unit: percent }
+        scale-in-rules:
+          cpu_sum:     { title: "MongoDB 두 노드 CPU 합", promql: "sum(1 - avg by (instance) (rate(node_cpu_seconds_total{role=\"mongodb\", mode=\"idle\"}[2m]))) and count(avg by (instance) (rate(node_cpu_seconds_total{role=\"mongodb\", mode=\"idle\"}[2m]))) >= 2", threshold: 0.4, weight: 1.0, severity: warning, unit: percent }
+          # 멤버마다 수집 시각이 달라 같은 exporter 가 본 두 시각끼리 뺀다. 쓰기가 없어도 10초마다 oplog 가 움직여 임계를 더 넓게 둔다.
+          repl_lag:    { title: "MongoDB 복제 지연", promql: "max(max by (instance) (mongodb_rs_members_optimeDate{member_state=\"PRIMARY\"}) - min by (instance) (mongodb_rs_members_optimeDate{member_state=\"SECONDARY\"})) / 1000", threshold: 30, weight: 1.0, severity: warning, unit: seconds }
   aws:
     # 값에 ${...} 가 들어가 flow 스타일 ({ }) 대신 블록 스타일로 쓴다
     ecs:

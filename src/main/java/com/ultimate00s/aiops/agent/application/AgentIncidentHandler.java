@@ -26,6 +26,8 @@ import com.ultimate00s.aiops.decision.domain.DecisionRepository;
 import com.ultimate00s.aiops.decision.domain.Outcome;
 import com.ultimate00s.aiops.trigger.domain.EventRepository;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Kind;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Status;
 import com.ultimate00s.aiops.trigger.domain.IncidentHandler;
 import com.ultimate00s.aiops.trigger.domain.MetricsClient;
 import com.ultimate00s.aiops.trigger.domain.RuleResult;
@@ -139,7 +141,7 @@ class AgentIncidentHandler implements IncidentHandler {
         }
         SubmittedDecision s = run.decision();
         applyAi(d, s);
-        Verdict verdict = policy.check(event.target(), s);
+        Verdict verdict = check(event, s);
         ActionType type = s.actionType().orElse(null);
         d.action = new Action(s.action(), s.params(), verdict.level(), s.confidence());
         d.policy = new Policy(verdict.passed(), verdict.violations());
@@ -170,6 +172,16 @@ class AgentIncidentHandler implements IncidentHandler {
         }
     }
 
+    private Verdict check(IncidentEvent event, SubmittedDecision s) {
+        Verdict verdict = policy.check(event.target(), event.kind(), s);
+        // 판단하는 사이 과부하 알림이 이 축소 이벤트를 닫았으면 줄이지 않는다.
+        if (event.kind() == Kind.SCALE_IN && verdict.passed() && s.actionType().get() != ActionType.NO_ACTION
+                && events.findById(event.id()).filter(e -> e.status() == Status.OPEN).isEmpty()) {
+            return new Verdict(verdict.level(), List.of(PolicyValidator.EVENT_CLOSED));
+        }
+        return verdict;
+    }
+
     private String targetAsg(IncidentEvent event) {
         return props.policy().targets().get(event.target()).asg();
     }
@@ -180,7 +192,7 @@ class AgentIncidentHandler implements IncidentHandler {
         decisions.insert(d.build());
         p.inserted = true;
         // 판단 · 저장 사이에 상태가 바뀌었을 수 있다 — 실행 직전에 다시 검사한다.
-        Verdict again = policy.check(event.target(), s);
+        Verdict again = check(event, s);
         if (!again.passed()) {
             d.policy = new Policy(false, again.violations());
             blocked(d, type, again, "실행 직전 재검사 · ");
@@ -236,6 +248,10 @@ class AgentIncidentHandler implements IncidentHandler {
         try {
             Thread.sleep(props.policy().verifyDelay());
             Map<String, Rule> rules = props.policy().targets().get(event.target()).rules();
+            if (event.kind() == Kind.SCALE_IN) {
+                verifyScaleIn(d, rules);
+                return;
+            }
             List<Verification> out = new ArrayList<>();
             for (RuleResult r : event.rules()) {
                 Rule rule = rules.get(r.name());
@@ -259,6 +275,20 @@ class AgentIncidentHandler implements IncidentHandler {
             log.warn("조치 검증 조회 실패: decisionId={}", d.id, e);
             timeline(d, "조치 검증 완료", "검증 실패 · " + e.getClass().getSimpleName());
         }
+    }
+
+    /** 노드가 빠지면 축소 규칙의 지표 (두 노드 합 · 복제 지연) 는 사라진다 — 남은 노드가 과부하 임계 안인지를 본다. */
+    private void verifyScaleIn(Draft d, Map<String, Rule> rules) {
+        List<Verification> out = new ArrayList<>();
+        for (Rule rule : rules.values()) {
+            OptionalDouble after = metrics.query(rule.promql());
+            Double value = after.isPresent() ? after.getAsDouble() : null;
+            out.add(new Verification(rule.title(), Display.format(rule.unit(), null),
+                    Display.format(rule.unit(), value), value != null && value <= rule.threshold()));
+        }
+        d.verification = out;
+        timeline(d, "조치 검증 완료", "과부하 지표 %d개 중 %d개 임계 이내".formatted(out.size(),
+                out.stream().filter(Verification::improved).count()));
     }
 
     /** 예외로 빠져나온 경우 — 이미 저장된 기록이 IN_PROGRESS 로 남지 않게 최종 상태로 갱신을 시도한다. */
