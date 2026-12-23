@@ -29,6 +29,7 @@ export const VIOLATION = {
   TARGET_NOT_CONFIGURED: "조치 대상이 설정되지 않음",
   DEPLOYMENT_IN_PROGRESS: "배포 진행 중",
   NOT_SCALE_OUT: "현재보다 늘리는 조치가 아님",
+  SCALE_IN_NOT_ALLOWED: "현재보다 줄이는 조치는 허용되지 않음",
   OUT_OF_RANGE: "허용 범위를 벗어남",
   STEP_TOO_LARGE: "한 번에 바꾸는 폭이 큼",
   TASK_NOT_IN_SERVICE: "서비스에 속하지 않은 태스크",

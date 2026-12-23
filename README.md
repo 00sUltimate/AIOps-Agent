@@ -30,9 +30,9 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 | `AIOPS_LLM_MODEL` | 아니오 | 없음 | 모델 이름. LLM 셋 중 하나라도 비면 기동은 되고 (경고 로그) 모든 판단이 기본 정책 `NO_ACTION` 이 된다 |
 | `AIOPS_ECS_CLUSTER` · `AIOPS_ECS_SERVICE` | 아니오 | 없음 | 스케일 아웃 · 태스크 중지 대상 ECS 서비스. 비면 해당 도구 · 조치가 막힌다 |
 | `AIOPS_TARGET_GROUP_ARN` | 아니오 | 없음 | `describe_target_health` 대상 그룹 |
-| `AIOPS_ASG_NAMES` | 아니오 | 없음 | 조회 · desired 변경을 허용할 ASG 이름 (쉼표 구분 allowlist) |
+| `AIOPS_ASG_NAMES` | 아니오 | 없음 | 조회 · desired 변경을 허용할 ASG 이름 (쉼표 구분 allowlist). desired 는 늘리기만 허용하고, 이 목록은 구성원 재부팅 허용 범위도 정한다. 목록의 ASG 가 실제로 없으면 재부팅 제안이 모두 `STATE_UNAVAILABLE` 로 막힌다 |
 | `AIOPS_POSTGRES_ASG_NAME` · `AIOPS_REDIS_ASG_NAME` · `AIOPS_MONGODB_ASG_NAME` | 아니오 | 없음 | 계층별 2번째 노드 ASG 이름. 같은 이름이 `AIOPS_ASG_NAMES` 에도 있어야 하고, 그 ASG 는 그 계층의 이벤트만 조정한다. 두 계층에 같은 이름을 넣으면 기동 실패. **이름을 설정하지 않은 계층의 ASG 는 `AIOPS_ASG_NAMES` 에 넣지 않는다** (주인을 알 수 없어 `ecs:was-api` 이벤트가 조정할 수 있다). 비면 그 계층의 `ASG_SET_DESIRED` 를 `TARGET_NOT_CONFIGURED` 로 막고 경고 로그 · 판단 타임라인에 남긴다 |
-| `AIOPS_REBOOTABLE_INSTANCE_IDS` | 아니오 | 없음 | 재부팅을 허용할 EC2 인스턴스 ID (쉼표 구분). allowlist ASG 의 구성원도 허용 |
+| `AIOPS_REBOOTABLE_INSTANCE_IDS` | 아니오 | 없음 | 재부팅을 허용할 EC2 인스턴스 ID (쉼표 구분). allowlist ASG 의 구성원도 허용하되 그 ASG 를 다룰 수 있는 대상의 이벤트에서만이다. 허용 목록 ASG 의 구성원이면 이 목록에 있어도 ASG 소유 규칙이 우선한다. 이 목록에는 계층 제한이 없으므로 데이터 계층 primary 를 넣지 않는다 |
 
 ## 콘솔
 
@@ -71,7 +71,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 3. 통과하면 `aiops_events` 에 `OPEN` 으로 저장하고 `IncidentHandler` 를 비동기로 한 번 부른다. 대상당 `OPEN` 이벤트는 부분 유니크 인덱스로 하나만 둔다 (기동 시 생성).
 4. 판단이 끝나면 (처리 중 예외가 나도) 이벤트를 `CLOSED` 로 닫는다.
 
-데이터 계층 대상 (`postgres:main` · `redis:main` · `mongodb:main`) 의 규칙은 `critical` 이라 임계값을 넘으면 바로 통과한다. `ASG_SET_DESIRED` 로는 그 계층의 2번째 노드 ASG 만 조정한다 (`ECS_SCALE_OUT` · `EC2_REBOOT` 등 다른 조치는 계층으로 제한하지 않는다). 설정 파일 · 명령행 인자의 `aiops.policy` 에 모르는 키가 있으면 기동이 실패한다 (환경 변수로 준 키는 검사하지 않는다).
+데이터 계층 대상 (`postgres:main` · `redis:main` · `mongodb:main`) 의 규칙은 `critical` 이라 임계값을 넘으면 바로 통과한다. `ASG_SET_DESIRED` 로는 그 계층의 2번째 노드 ASG 만 조정한다 (`EC2_REBOOT` 의 ASG 구성원 재부팅도 같은 소유 규칙을 따른다. `ECS_SCALE_OUT` 등 다른 조치와 고정 재부팅 목록은 계층으로 제한하지 않는다). ASG 의 원하는 수를 줄이는 제안은 지금 모두 거부한다. 설정 파일 · 명령행 인자의 `aiops.policy` 에 모르는 키가 있으면 기동이 실패한다 (환경 변수로 준 키는 검사하지 않는다).
 
 | 대상 | 규칙 (임계) | DockerSource 알림 |
 |---|---|---|
@@ -90,8 +90,8 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
    `max-turns` · `total-timeout` 초과는 `TIMEOUT`, HTTP 오류는 `ERROR`, 인자 계약 위반은 `INVALID_OUTPUT` 으로 기록하고 `DEFAULT_POLICY` · `NO_ACTION`.
    LLM 으로 나가는 내용과 저장하는 `transcript` 는 비밀 가림 (`password` · `secret` · `token` · `api key` · `authorization` 값, `Bearer …`, `AKIA…`, URI 의 `user:pass@`) 을 거친다.
 3. 정책 검사 (AI 출력보다 우선): `NO_ACTION` L1 · `ECS_SCALE_OUT` · `ECS_STOP_TASK` · `ASG_SET_DESIRED` · `EC2_REBOOT` L2 · `PROPOSE_CHANGE` L3 (`PENDING_APPROVAL`) · 그 밖 L4 (`UNKNOWN_ACTION`).
-   위반 코드: `LOW_CONFIDENCE` · `TARGET_NOT_CONFIGURED` · `NOT_SCALE_OUT` · `OUT_OF_RANGE` · `STEP_TOO_LARGE` · `DEPLOYMENT_IN_PROGRESS` · `TASK_NOT_IN_SERVICE` · `ASG_NOT_ALLOWED` · `INSTANCE_NOT_ALLOWED` · `STATE_UNAVAILABLE` (상태 조회 실패 — 막는다).
-   허용 목록 안이라도 다른 대상이 `asg` 로 가진 ASG 는 `ASG_NOT_ALLOWED` 다. `asg` 가 정해진 대상 (데이터 계층) 은 자기 ASG 만 조정한다.
+   위반 코드: `LOW_CONFIDENCE` · `TARGET_NOT_CONFIGURED` · `NOT_SCALE_OUT` · `SCALE_IN_NOT_ALLOWED` · `OUT_OF_RANGE` · `STEP_TOO_LARGE` · `DEPLOYMENT_IN_PROGRESS` · `TASK_NOT_IN_SERVICE` · `ASG_NOT_ALLOWED` · `INSTANCE_NOT_ALLOWED` · `STATE_UNAVAILABLE` (상태 조회 실패 — 막는다).
+   허용 목록 안이라도 다른 대상이 `asg` 로 가진 ASG 는 `ASG_NOT_ALLOWED` 다. `asg` 가 정해진 대상 (데이터 계층) 은 자기 ASG 만 조정한다. 허용 목록 ASG 의 구성원 재부팅에도 같은 규칙을 적용하고, 어긋나면 `INSTANCE_NOT_ALLOWED` 다 (고정 재부팅 목록에 함께 있어도). ASG 의 desired 를 줄이는 제안은 `SCALE_IN_NOT_ALLOWED` 다.
 4. 통과한 L2 는 `DRY_RUN` 모드면 `DRY_RUN` 으로 기록만, `AUTO` 모드면 판단 기록을 `IN_PROGRESS` 로 **저장한 뒤에만** 실행 직전 정책을 한 번 더 검사하고 AWS API (`UpdateService` · `StopTask` · `SetDesiredCapacity` · `RebootInstances`) 를 부른다. 실패하면 2회 재시도 후 `EXECUTION_FAILED`.
 5. 실행에 성공하면 `verify-delay` 뒤 이벤트 규칙의 PromQL 을 다시 읽어 `verification` 을 채우고 `EXECUTED` 로 닫는다 (검증 조회가 실패해도 `EXECUTED`, 타임라인에 남긴다).
 

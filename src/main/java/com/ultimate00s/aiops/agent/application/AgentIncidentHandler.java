@@ -139,7 +139,7 @@ class AgentIncidentHandler implements IncidentHandler {
         }
         SubmittedDecision s = run.decision();
         applyAi(d, s);
-        Verdict verdict = check(event, s);
+        Verdict verdict = policy.check(event.target(), s);
         ActionType type = s.actionType().orElse(null);
         d.action = new Action(s.action(), s.params(), verdict.level(), s.confidence());
         d.policy = new Policy(verdict.passed(), verdict.violations());
@@ -174,30 +174,13 @@ class AgentIncidentHandler implements IncidentHandler {
         return props.policy().targets().get(event.target()).asg();
     }
 
-    /** 허용 목록 안이라도 다른 대상의 ASG 는 조정하지 못하고, 자기 ASG 가 정해진 대상은 그것만 조정한다. 나머지는 정책 검사가 판정한다. */
-    private Verdict check(IncidentEvent event, SubmittedDecision s) {
-        if (s.actionType().orElse(null) != ActionType.ASG_SET_DESIRED) {
-            return policy.check(s);
-        }
-        String asg = targetAsg(event);
-        String name = s.stringParam("name");
-        String violation = null;
-        if ("".equals(asg)) {
-            violation = PolicyValidator.TARGET_NOT_CONFIGURED;
-        } else if (asg == null ? props.policy().asgOwnedByOther(event.target(), name) : !asg.equals(name)) {
-            violation = PolicyValidator.ASG_NOT_ALLOWED;
-        }
-        return violation == null ? policy.check(s)
-                : new Verdict(ActionType.ASG_SET_DESIRED.level(), List.of(violation));
-    }
-
     private void execute(IncidentEvent event, Draft d, Progress p, SubmittedDecision s, ActionType type) {
         d.outcome = Outcome.IN_PROGRESS;
         // fail-closed: 기록이 저장되지 않으면 여기서 예외로 빠져 실행하지 않는다.
         decisions.insert(d.build());
         p.inserted = true;
         // 판단 · 저장 사이에 상태가 바뀌었을 수 있다 — 실행 직전에 다시 검사한다.
-        Verdict again = policy.check(s);
+        Verdict again = policy.check(event.target(), s);
         if (!again.passed()) {
             d.policy = new Policy(false, again.violations());
             blocked(d, type, again, "실행 직전 재검사 · ");
