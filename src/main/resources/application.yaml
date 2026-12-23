@@ -38,6 +38,8 @@ aiops:
     ai-calls-per-hour-limit: 20
     min-confidence: 0.6
     active-decision-window: 15m          # IN_PROGRESS 판단을 활성으로 보는 최대 시간
+    rejudge-suppress-window: 30m         # 조치 없이 끝난 판단 뒤 같은 상황의 재알림을 판단하지 않는 시간 (0s 면 끔)
+    rejudge-score-margin: 0.1            # 점수가 이보다 더 오르면 억제 중에도 다시 판단 (기준 점수 1 이상이면 비율)
     verify-delay: 2m
     targets:
       "[ecs:was-api]":

@@ -200,7 +200,7 @@ public final class AgentFakes {
     public static AiopsProperties unitProps(Mode mode) {
         return new AiopsProperties(mode, "ap-northeast-2", null, null, null,
                 new Llm("http://llm", "k", "m", Duration.ofSeconds(1), Duration.ofSeconds(10), 8),
-                new Policy(20, 0.6, Duration.ofMinutes(15), Duration.ZERO, Map.of()),
+                new Policy(20, 0.6, Duration.ofMinutes(15), null, null, Duration.ZERO, Map.of()),
                 new Aws(new Ecs("c", "s", 1, 6, 2), "arn:tg", new Asg(List.of("asg-a"), 1), List.of("i-ok")));
     }
 }

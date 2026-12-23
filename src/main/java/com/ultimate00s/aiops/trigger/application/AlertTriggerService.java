@@ -1,18 +1,30 @@
 package com.ultimate00s.aiops.trigger.application;
 
 import com.ultimate00s.aiops.config.AiopsProperties;
+import com.ultimate00s.aiops.config.AiopsProperties.Rule;
 import com.ultimate00s.aiops.config.AiopsProperties.Target;
+import com.ultimate00s.aiops.decision.domain.Decision;
+import com.ultimate00s.aiops.decision.domain.Decision.DecidedBy;
 import com.ultimate00s.aiops.decision.domain.Decision.Mode;
 import com.ultimate00s.aiops.decision.domain.DecisionRepository;
+import com.ultimate00s.aiops.decision.domain.DecisionRepository.Search;
+import com.ultimate00s.aiops.decision.domain.Outcome;
 import com.ultimate00s.aiops.trigger.application.ThresholdEvaluator.Evaluation;
 import com.ultimate00s.aiops.trigger.domain.EventRepository;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.BreachedRule;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Judged;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Status;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent.SuppressReason;
 import com.ultimate00s.aiops.trigger.domain.IncidentHandler;
+import com.ultimate00s.aiops.trigger.domain.RuleResult;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -22,6 +34,10 @@ import org.springframework.stereotype.Service;
 public class AlertTriggerService {
 
     private static final Logger log = LoggerFactory.getLogger(AlertTriggerService.class);
+    private static final Set<Outcome> UNACTED = Set.of(Outcome.NO_ACTION, Outcome.DRY_RUN, Outcome.POLICY_BLOCKED,
+            Outcome.EXECUTION_FAILED);
+    // shortcut: 억제 시간 (30분) 안에 판단 기록이 100건을 넘으면 직전 판단을 못 찾아 한 번 더 판단한다, 그런 양이 실제로 보이면 대상별 조회로 바꾼다
+    private static final int RECENT_DECISIONS = 100;
 
     private final AiopsProperties props;
     private final ThresholdEvaluator evaluator;
@@ -76,9 +92,10 @@ public class AlertTriggerService {
             log.info("진행 중 이벤트에 병합: target={}", target);
             return;
         }
-        SuppressReason reason = suppressReason(target, policy, now);
+        SuppressReason reason = suppressReason(target, policy, eval, now);
         IncidentEvent event = new IncidentEvent(events.nextId(now), target, policy.resource(), eval.title(),
-                eval.results(), eval.score(), reason == null ? Status.OPEN : Status.SUPPRESSED, reason, now, now, null);
+                eval.results(), eval.score(), reason == null ? Status.OPEN : Status.SUPPRESSED, reason, now, now, null,
+                reason == null ? judged(eval.score(), eval.results(), policy.rules()) : null);
         try {
             events.insert(event);
         } catch (DuplicateKeyException e) {
@@ -110,13 +127,54 @@ public class AlertTriggerService {
         });
     }
 
-    private SuppressReason suppressReason(String target, Target policy, Instant now) {
+    private SuppressReason suppressReason(String target, Target policy, Evaluation eval, Instant now) {
         if (decisions.existsActiveSince(target, now.minus(props.policy().activeDecisionWindow()))) {
             return SuppressReason.ACTIVE_DECISION;
         }
         if (decisions.existsExecutedSince(target, now.minus(policy.cooldown()))) {
             return SuppressReason.COOLDOWN;
         }
+        if (unchangedSinceUnactedDecision(target, policy, eval, now)) {
+            return SuppressReason.UNCHANGED_SITUATION;
+        }
         return null;
+    }
+
+    /** 억제 시간 안의 직전 AI 판단이 조치로 이어지지 않았고, 그때보다 나빠지지 않았는가. */
+    private boolean unchangedSinceUnactedDecision(String target, Target policy, Evaluation eval, Instant now) {
+        Instant since = now.minus(props.policy().rejudgeSuppressWindow());
+        Judged current = judged(eval.score(), eval.results(), policy.rules());
+        return decisions.search(new Search(since, null, policy.resource(), null, null, 1, RECENT_DECISIONS))
+                .items().stream()
+                // LLM 을 부르지 않은 기본 정책 기록 (상한 도달 등) 은 상황을 판단한 적이 없으므로 기준이 되지 못한다.
+                .filter(d -> target.equals(d.target()) && (d.decidedBy() == DecidedBy.AI || d.aiError() != null))
+                .findFirst()
+                .filter(d -> UNACTED.contains(d.outcome()))
+                .map(Decision::eventId)
+                .flatMap(events::findById)
+                // judged 필드가 생기기 전에 저장된 이벤트는 저장된 점수 · 규칙 값으로 대신한다.
+                .map(e -> e.judged() != null ? e.judged() : judged(e.score(), e.rules(), policy.rules()))
+                .filter(base -> !worsened(base, current))
+                .isPresent();
+    }
+
+    private static Judged judged(double score, List<RuleResult> results, Map<String, Rule> rules) {
+        return new Judged(score, results.stream().filter(r -> r.breached() && rules.containsKey(r.name()))
+                .map(r -> new BreachedRule(r.name(),
+                        ThresholdEvaluator.contribution(r, rules.get(r.name()).weight())))
+                .toList());
+    }
+
+    /** 합산 점수가 올랐거나, 새로 넘은 규칙이 있거나, 이미 넘었던 규칙 하나가 더 나빠졌는가 (다른 규칙의 회복이 이를 가리지 않게 따로 본다). */
+    private boolean worsened(Judged base, Judged current) {
+        Map<String, Double> before = base.breachedRules().stream()
+                .collect(Collectors.toMap(BreachedRule::name, BreachedRule::score));
+        return exceedsMargin(base.score(), current.score()) || current.breachedRules().stream()
+                .anyMatch(r -> !before.containsKey(r.name()) || exceedsMargin(before.get(r.name()), r.score()));
+    }
+
+    private boolean exceedsMargin(double before, double after) {
+        // 지표는 늘 흔들리므로 허용 폭을 넘는 상승만 악화로 본다. 임계 근처 (점수 1 미만) 는 배수가 쉽게 커져 절대 폭을 쓴다.
+        return after > before + props.policy().rejudgeScoreMargin() * Math.max(1, before);
     }
 }

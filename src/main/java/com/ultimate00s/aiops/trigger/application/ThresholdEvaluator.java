@@ -34,10 +34,7 @@ public class ThresholdEvaluator {
             Rule rule = entry.getValue();
             RuleResult result = evaluate(entry.getKey(), rule);
             results.add(result);
-            // 임계값 0 인 규칙은 비율을 정의할 수 없어 점수에서 뺀다 (critical 판정에는 쓰인다).
-            if (result.value() != null && rule.threshold() > 0) {
-                score += rule.weight() * Math.max(0, (result.value() - rule.threshold()) / rule.threshold());
-            }
+            score += contribution(result, rule.weight());
             criticalBreached |= result.breached() && rule.severity() == Severity.CRITICAL;
         }
         boolean allEmpty = results.stream().allMatch(r -> r.value() == null);
@@ -45,6 +42,14 @@ public class ThresholdEvaluator {
                 .max(Comparator.comparingDouble(r -> (r.value() - r.threshold()) / (r.threshold() > 0 ? r.threshold() : 1)))
                 .map(RuleResult::title).orElse(null);
         return new Evaluation(List.copyOf(results), score, score >= PASS_SCORE || criticalBreached, allEmpty, title);
+    }
+
+    /** 규칙 하나가 점수에 보태는 몫. */
+    static double contribution(RuleResult result, double weight) {
+        // 임계값 0 인 규칙은 비율을 정의할 수 없어 점수에서 뺀다 (critical 판정에는 쓰인다).
+        return result.value() != null && result.threshold() > 0
+                ? weight * Math.max(0, (result.value() - result.threshold()) / result.threshold())
+                : 0;
     }
 
     /** 규칙 하나를 지금 시점으로 조회한다. 조회 실패는 예외로 전파한다. */

@@ -17,9 +17,18 @@ public record IncidentEvent(
         SuppressReason suppressReason,
         Instant openedAt,
         Instant lastFiredAt,
-        Instant closedAt) {
+        Instant closedAt,
+        Judged judged) {
 
     public enum Status { OPEN, DECIDED, CLOSED, SUPPRESSED }
 
-    public enum SuppressReason { ACTIVE_DECISION, COOLDOWN }
+    public enum SuppressReason { ACTIVE_DECISION, COOLDOWN, UNCHANGED_SITUATION }
+
+    /** 판단을 시작할 때의 점수와 넘은 규칙들. 병합이 rules · score 를 덮어써도 바뀌지 않는다. 이 필드 이전 이벤트는 null. */
+    public record Judged(double score, List<BreachedRule> breachedRules) {
+    }
+
+    /** score 는 이 규칙이 이벤트 점수에 보탠 몫이다. */
+    public record BreachedRule(String name, double score) {
+    }
 }

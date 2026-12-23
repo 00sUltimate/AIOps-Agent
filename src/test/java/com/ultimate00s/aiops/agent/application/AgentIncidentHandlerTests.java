@@ -119,7 +119,7 @@ class AgentIncidentHandlerTests {
         IncidentEvent e = new IncidentEvent(events.nextId(at), target, "ECS / WAS", "WAS CPU 임계치 초과",
                 List.of(new RuleResult("cpu_high", "WAS CPU 임계치 초과", 0.89, 0.7, Severity.WARNING, Unit.PERCENT,
                         true)),
-                1.2, Status.OPEN, null, at, at, null);
+                1.2, Status.OPEN, null, at, at, null, null);
         events.insert(e);
         return e;
     }
