@@ -187,7 +187,7 @@ class ConsoleApiTests {
                 .andExpect(jsonPath("$.targets['ecs:was-api'].rules.cpu_high.title").value("WAS CPU 임계치 초과"))
                 .andExpect(jsonPath("$.targets['ecs:was-api'].rules.cpu_high.threshold").value(0.7))
                 .andExpect(jsonPath("$.targets['ecs:was-api'].rules.cpu_high.weight").value(1.0))
-                .andExpect(jsonPath("$.targets['ecs:was-api'].rules.cpu_high.severity").value("WARNING"))
+                .andExpect(jsonPath("$.targets['ecs:was-api'].rules.cpu_high.severity").value("CRITICAL"))
                 .andExpect(jsonPath("$.targets['ecs:was-api'].rules.cpu_high.unit").value("PERCENT"))
                 .andExpect(jsonPath("$.targets['nginx:db-proxy'].alertOnly").value(true))
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
