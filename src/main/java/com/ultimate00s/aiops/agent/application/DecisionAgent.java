@@ -49,8 +49,8 @@ class DecisionAgent {
             - NO_ACTION (L1): 조치 없음. params {}
             - ECS_SCALE_OUT (L2): 설정된 ECS 서비스의 태스크 수 증가. params { "desiredCount": 정수 } — 현재보다 크고 %d~%d, 증가폭 %d 이하, 진행 중 배포가 없어야 한다.
             - ECS_STOP_TASK (L2): 설정된 서비스의 비정상 태스크 하나 중지. params { "taskArn": 문자열 }
-            - ASG_SET_DESIRED (L2): 허용 목록 ASG 의 desired 변경. params { "name": 문자열, "desiredCapacity": 정수 } — 기존 min~max 안, 변화폭 %d 이하.
-            - EC2_REBOOT (L2): 허용된 인스턴스 재부팅. params { "instanceId": 문자열 }
+            - ASG_SET_DESIRED (L2): 허용 목록 ASG 의 desired 증가. params { "name": 문자열, "desiredCapacity": 정수 } — 현재보다 크게만 (축소 불가), 기존 min~max 안, 증가폭 %d 이하.
+            - EC2_REBOOT (L2): 인스턴스 재부팅. params { "instanceId": 문자열 } — 이 이벤트의 대상이 다루는 ASG 의 구성원, 또는 ASG 에 속하지 않고 고정 재부팅 목록에 있는 인스턴스.
             - PROPOSE_CHANGE (L3): 사람이 승인해야 하는 변경 제안 (실행하지 않음). params { "description": 문자열 }
             - 공통: confidence 가 %.2f 미만이면 차단된다.
             """;

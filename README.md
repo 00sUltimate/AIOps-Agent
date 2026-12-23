@@ -30,9 +30,9 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 | `AIOPS_LLM_MODEL` | 아니오 | 없음 | 모델 이름. LLM 셋 중 하나라도 비면 기동은 되고 (경고 로그) 모든 판단이 기본 정책 `NO_ACTION` 이 된다 |
 | `AIOPS_ECS_CLUSTER` · `AIOPS_ECS_SERVICE` | 아니오 | 없음 | 스케일 아웃 · 태스크 중지 대상 ECS 서비스. 비면 해당 도구 · 조치가 막힌다 |
 | `AIOPS_TARGET_GROUP_ARN` | 아니오 | 없음 | `describe_target_health` 대상 그룹 |
-| `AIOPS_ASG_NAMES` | 아니오 | 없음 | 조회 · desired 변경을 허용할 ASG 이름 (쉼표 구분 allowlist) |
+| `AIOPS_ASG_NAMES` | 아니오 | 없음 | 조회 · desired 변경을 허용할 ASG 이름 (쉼표 구분 allowlist). desired 는 늘리기만 허용하고, 이 목록은 구성원 재부팅 허용 범위도 정한다. 목록의 ASG 가 실제로 없으면 재부팅 제안이 모두 `STATE_UNAVAILABLE` 로 막힌다 |
 | `AIOPS_POSTGRES_ASG_NAME` · `AIOPS_REDIS_ASG_NAME` · `AIOPS_MONGODB_ASG_NAME` | 아니오 | 없음 | 계층별 2번째 노드 ASG 이름. 같은 이름이 `AIOPS_ASG_NAMES` 에도 있어야 하고, 그 ASG 는 그 계층의 이벤트만 조정한다. 두 계층에 같은 이름을 넣으면 기동 실패. **이름을 설정하지 않은 계층의 ASG 는 `AIOPS_ASG_NAMES` 에 넣지 않는다** (주인을 알 수 없어 `ecs:was-api` 이벤트가 조정할 수 있다). 비면 그 계층의 `ASG_SET_DESIRED` 를 `TARGET_NOT_CONFIGURED` 로 막고 경고 로그 · 판단 타임라인에 남긴다 |
-| `AIOPS_REBOOTABLE_INSTANCE_IDS` | 아니오 | 없음 | 재부팅을 허용할 EC2 인스턴스 ID (쉼표 구분). allowlist ASG 의 구성원도 허용하되 그 ASG 를 다룰 수 있는 대상의 이벤트에서만이다. 이 목록에는 계층 제한이 없으므로 데이터 계층 primary 를 넣지 않는다 |
+| `AIOPS_REBOOTABLE_INSTANCE_IDS` | 아니오 | 없음 | 재부팅을 허용할 EC2 인스턴스 ID (쉼표 구분). allowlist ASG 의 구성원도 허용하되 그 ASG 를 다룰 수 있는 대상의 이벤트에서만이다. 허용 목록 ASG 의 구성원이면 이 목록에 있어도 ASG 소유 규칙이 우선한다. 이 목록에는 계층 제한이 없으므로 데이터 계층 primary 를 넣지 않는다 |
 
 ## 콘솔
 

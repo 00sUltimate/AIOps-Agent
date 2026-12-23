@@ -112,15 +112,15 @@ public record AiopsProperties(
             }
         }
 
-        /** 다른 대상이 asg 로 가진 이름인지. 그런 ASG 는 주인 대상만 조정한다. */
+        /** 다른 대상이 asg 로 가진 이름인지. 그런 ASG 는 주인 대상만 조정하고 그 구성원을 재부팅한다. */
         public boolean asgOwnedByOther(String target, String asgName) {
             return targets.entrySet().stream()
                     .anyMatch(e -> !e.getKey().equals(target) && asgName.equals(e.getValue().asg()));
         }
     }
 
-    // asg 는 이 대상만 조정할 수 있는 ASG 이름이다. 키가 없으면 (null) 주인 없는 허용 목록 ASG 만 조정하고,
-    // 키는 있는데 비면 ("") 미설정이라 조정을 막는다.
+    // asg 는 이 대상만 조정 · 구성원 재부팅할 수 있는 ASG 이름이다. 키가 없으면 (null) 주인 없는 허용 목록 ASG 만 다루고,
+    // 키는 있는데 비면 ("") 미설정이라 조정과 ASG 구성원 재부팅을 막는다.
     public record Target(@NotBlank String resource, boolean alertOnly, Duration cooldown, String asg,
             Map<String, @Valid Rule> rules) {
 

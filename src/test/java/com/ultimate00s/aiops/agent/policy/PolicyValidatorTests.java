@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 class PolicyValidatorTests {
 
     static final String TARGET = "ecs:was-api";
+    static final String UNSET_TARGET = "postgres:main";
 
     FakeCloud cloud;
     AiopsProperties props;
@@ -37,7 +38,8 @@ class PolicyValidatorTests {
         var policy = props.policy();
         props = AgentFakes.withPolicy(props, new Policy(policy.aiCallsPerHourLimit(), policy.minConfidence(),
                 policy.activeDecisionWindow(), policy.verifyDelay(),
-                Map.of(TARGET, new Target("r", false, null, null, Map.of()))));
+                Map.of(TARGET, new Target("r", false, null, null, Map.of()),
+                        UNSET_TARGET, new Target("r", false, null, "", Map.of()))));
     }
 
     static SubmittedDecision decision(String action, Map<String, Object> params, double confidence) {
@@ -99,6 +101,22 @@ class PolicyValidatorTests {
         assertThat(check("ECS_SCALE_OUT", Map.of("desiredCount", 3)).violations()).containsExactly(STATE_UNAVAILABLE);
     }
 
+    // 고정 목록의 인스턴스도 어느 ASG 의 구성원인지 모르면 통과시키지 않는다.
+    @Test
+    void unreadableAsgBlocksReboot() {
+        cloud.readFailure = new IllegalStateException("AWS down");
+        assertThat(check("EC2_REBOOT", Map.of("instanceId", "i-ok")).violations()).containsExactly(STATE_UNAVAILABLE);
+        assertThat(check("EC2_REBOOT", Map.of("instanceId", "i-member")).violations())
+                .containsExactly(STATE_UNAVAILABLE);
+    }
+
+    @Test
+    void unsetAsgTargetCannotRebootUnownedMember() {
+        var v = new PolicyValidator(props, cloud)
+                .check(UNSET_TARGET, decision("EC2_REBOOT", Map.of("instanceId", "i-member"), 0.9));
+        assertThat(v.violations()).containsExactly(INSTANCE_NOT_ALLOWED);
+    }
+
     @Test
     void unconfiguredTargetsBlock() {
         props = AgentFakes.withAws(props, new Aws(new Ecs("", "", 1, 6, 2), "", new Asg(List.of(), 1), List.of()));
@@ -124,6 +142,7 @@ class PolicyValidatorTests {
         assertThat(check("ASG_SET_DESIRED", Map.of("name", "asg-a", "desiredCapacity", 3)).passed()).isTrue();
         assertThat(check("ASG_SET_DESIRED", Map.of("name", "asg-a", "desiredCapacity", 1)).violations())
                 .containsExactly(SCALE_IN_NOT_ALLOWED);
+        assertThat(check("ASG_SET_DESIRED", Map.of("name", "asg-a", "desiredCapacity", 2)).violations()).isEmpty();
         assertThat(check("ASG_SET_DESIRED", Map.of("name", "asg-x", "desiredCapacity", 3)).violations())
                 .containsExactly(ASG_NOT_ALLOWED);
         cloud.asgs.put("asg-a", new AsgState("asg-a", 1, 4, 4, List.of()));
