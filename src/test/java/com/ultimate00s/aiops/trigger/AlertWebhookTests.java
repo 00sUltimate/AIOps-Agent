@@ -120,7 +120,7 @@ class AlertWebhookTests {
 
     @Test
     void breachCreatesOpenEventAndCallsHandlerOnce() throws Exception {
-        set("cpu_high", 1.5); // (1.5-0.7)/0.7 > 1
+        set("cpu_high", 1.5); // critical 이라 임계 초과만으로 통과
         fire(WAS).andExpect(status().isAccepted());
         assertThat(events()).singleElement().satisfies(e -> {
             assertThat(e.status()).isEqualTo(Status.OPEN);
@@ -150,10 +150,24 @@ class AlertWebhookTests {
 
     @Test
     void lowScoreMakesNoEvent() throws Exception {
-        set("cpu_high", 0.8); // 0.14 < 1.0, critical 규칙은 공백
+        set("p95_high", 0.9); // 0.125 < 1.0, critical 규칙은 공백
         fire(WAS).andExpect(status().isAccepted());
         assertThat(events()).isEmpty();
         assertThat(handler.handled).isEmpty();
+    }
+
+    // 수집 설정의 WAS job 은 was 이고 application 라벨은 붙지 않는다.
+    @Test
+    void wasCpuRuleReadsServiceAverageOfWasScrapeJob() {
+        assertThat(promql(WAS, "cpu_high")).isEqualTo("avg(process_cpu_usage{job=\"was\"})");
+    }
+
+    @Test
+    void cpuBreachAlonePasses() throws Exception {
+        set("cpu_high", 0.71);
+        fire(WAS).andExpect(status().isAccepted());
+        assertThat(events()).singleElement().extracting(IncidentEvent::title).isEqualTo("WAS CPU 임계치 초과");
+        assertThat(handler.handled).hasSize(1);
     }
 
     @Test
