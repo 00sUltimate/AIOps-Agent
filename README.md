@@ -24,7 +24,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 | `AIOPS_PROMETHEUS_URL` | 아니오 | `http://localhost:9090` | Prometheus 주소 (임계값 판정용 조회) |
 | `AIOPS_MODE` | 아니오 | `DRY_RUN` | `OFF` · `DRY_RUN` · `AUTO`. `OFF` 면 웹훅을 받아도 아무것도 하지 않는다. `DRY_RUN` 은 판단만 기록하고 실행하지 않는다 |
 | `AWS_REGION` | 아니오 | `ap-northeast-2` | AWS 리전 (판단 기록의 `region` 에도 쓰인다). 자격증명은 SDK 기본 체인 (환경변수 · 태스크/인스턴스 역할) |
-| `AIOPS_LOG_COLLECTION` | 아니오 | `app_logs` | `query_logs` 도구가 읽는 MongoDB 로그 컬렉션 (`timestamp` 는 Date, `level` · `message` 필드) |
+| `AIOPS_LOG_COLLECTION` | 아니오 | `app_logs` | `query_logs` 도구가 읽는 MongoDB 로그 컬렉션 (필드는 아래 "로그 컬렉션") |
 | `AIOPS_LLM_BASE_URL` | 아니오 | 없음 | OpenAI 호환 게이트웨이 (예 `https://gateway.example/v1`) |
 | `AIOPS_LLM_API_KEY` | 아니오 | 없음 | 게이트웨이 API 키 |
 | `AIOPS_LLM_MODEL` | 아니오 | 없음 | 모델 이름. LLM 셋 중 하나라도 비면 기동은 되고 (경고 로그) 모든 판단이 기본 정책 `NO_ACTION` 이 된다 |
@@ -34,6 +34,20 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 | `AIOPS_ASG_NAMES` | 아니오 | 없음 | 조회 · desired 변경을 허용할 ASG 이름 (쉼표 구분 allowlist). desired 는 늘리기만 허용하고 (예외는 축소 이벤트에서 데이터 계층 ASG 의 1 → 0), 이 목록은 구성원 재부팅 허용 범위도 정한다. 목록의 ASG 가 실제로 없으면 재부팅 제안이 모두 `STATE_UNAVAILABLE` 로 막힌다 |
 | `AIOPS_POSTGRES_ASG_NAME` · `AIOPS_REDIS_ASG_NAME` · `AIOPS_MONGODB_ASG_NAME` | 아니오 | 없음 | 계층별 2번째 노드 ASG 이름. 같은 이름이 `AIOPS_ASG_NAMES` 에도 있어야 하고, 그 ASG 는 그 계층의 이벤트만 조정한다. 두 계층에 같은 이름을 넣으면 기동 실패. **이름을 설정하지 않은 계층의 ASG 는 `AIOPS_ASG_NAMES` 에 넣지 않는다** (주인을 알 수 없어 `ecs:was-api` 이벤트가 조정할 수 있다). 비면 그 계층의 `ASG_SET_DESIRED` 를 `TARGET_NOT_CONFIGURED` 로 막고 경고 로그 · 판단 타임라인에 남긴다 |
 | `AIOPS_REBOOTABLE_INSTANCE_IDS` | 아니오 | 없음 | 재부팅을 허용할 EC2 인스턴스 ID (쉼표 구분). allowlist ASG 의 구성원도 허용하되 그 ASG 를 다룰 수 있는 대상의 이벤트에서만이다. 허용 목록 ASG 의 구성원이면 이 목록에 있어도 ASG 소유 규칙이 우선한다. 이 목록에는 계층 제한이 없으므로 데이터 계층 primary 를 넣지 않는다 |
+
+## 로그 컬렉션
+
+`query_logs` 가 읽는 컬렉션 (`AIOPS_LOG_COLLECTION`) 의 문서 형태. `stack_trace` 는 조회 결과에서 빠진다.
+
+| 필드 | 타입 | 설명 |
+|---|---|---|
+| `timestamp` | Date | 로그 시각 |
+| `level` | String | 로그 레벨 |
+| `message` | String | 로그 원문. 예외가 있으면 뒤에 ` \| <근본 원인 첫 줄>` 이 붙는다 |
+| `logger` | String | 로거 이름 |
+| `thread` | String | 스레드 이름 |
+| `stack_trace` | String | 예외가 있을 때만, 최대 약 8KB |
+| `task` | String | ECS 태스크 ID |
 
 ## 콘솔
 

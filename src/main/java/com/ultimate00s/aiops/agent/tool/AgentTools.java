@@ -140,7 +140,8 @@ public class AgentTools {
             c = c.and("message").regex(Pattern.compile(Pattern.quote(contains)));
         }
         Query q = Query.query(c).with(Sort.by(Sort.Direction.DESC, timeField)).limit(limit == null ? 20 : limit);
-        q.fields().exclude("_id");
+        // 스택은 한두 건만으로 결과 상한을 다 쓴다.
+        q.fields().exclude("_id", "stack_trace");
         // 컬렉션 이름은 설정값만 쓴다 — 모델이 고르지 못한다.
         return mongo.find(q, Document.class, props.logs().collection()).stream().map(Document::toJson)
                 .collect(Collectors.joining(",", "[", "]"));
@@ -249,7 +250,7 @@ public class AgentTools {
             new ToolSpec("query_metrics", "Prometheus 에 PromQL 을 조회한다. minutes 가 없으면 instant, 있으면 최근 N분 range (step 60s).",
                     schema(Map.of("promql", prop("string", "PromQL (1,000자 이하)"),
                             "minutes", prop("integer", "1~120, 생략하면 instant")), List.of("promql"))),
-            new ToolSpec("query_logs", "애플리케이션 로그 (MongoDB) 에서 최근 N분 로그를 최신순으로 읽는다.",
+            new ToolSpec("query_logs", "애플리케이션 로그 (MongoDB) 에서 최근 N분 로그를 최신순으로 읽는다. 예외 요약은 message 에 들어 있다.",
                     schema(Map.of("minutes", prop("integer", "1~120"),
                             "level", prop("string", "로그 레벨 일치 (예 ERROR)"),
                             "contains", prop("string", "message 부분 일치 (리터럴)"),
