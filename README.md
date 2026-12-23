@@ -25,7 +25,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 | `AIOPS_MODE` | 아니오 | `DRY_RUN` | `OFF` · `DRY_RUN` · `AUTO`. `OFF` 면 웹훅을 받아도 아무것도 하지 않는다. `DRY_RUN` 은 판단만 기록하고 실행하지 않는다 |
 | `AWS_REGION` | 아니오 | `ap-northeast-2` | AWS 리전 (판단 기록의 `region` 에도 쓰인다). 자격증명은 SDK 기본 체인 (환경변수 · 태스크/인스턴스 역할) |
 | `AIOPS_LOG_COLLECTION` | 아니오 | `app_logs` | `query_logs` 도구가 읽는 MongoDB 로그 컬렉션 (필드는 아래 "로그 컬렉션") |
-| `AIOPS_LLM_BASE_URL` | 아니오 | 없음 | OpenAI 호환 게이트웨이 (예 `https://gateway.example/v1`) |
+| `AIOPS_LLM_BASE_URL` | 아니오 | 없음 | OpenAI 호환 게이트웨이 (예 `https://gateway.example/v1`). Responses API (`/responses`) 를 지원해야 한다 |
 | `AIOPS_LLM_API_KEY` | 아니오 | 없음 | 게이트웨이 API 키 |
 | `AIOPS_LLM_MODEL` | 아니오 | 없음 | 모델 이름. LLM 셋 중 하나라도 비면 기동은 되고 (경고 로그) 모든 판단이 기본 정책 `NO_ACTION` 이 된다 |
 | `AIOPS_ECS_CLUSTER` · `AIOPS_ECS_SERVICE` | 아니오 | 없음 | 오토 스케일링 최대치 조정 · 태스크 중지 대상 ECS 서비스의 이름 (ARN 아님). 비면 해당 도구 · 조치가 막힌다 |
@@ -56,12 +56,13 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 `src/main/resources/static/` 의 정적 HTML · CSS · JS 이고 빌드 도구 · 외부 CDN 이 없다. 같은 출처의 조회 API (`/api/v1/aiops/decisions` · `/status` · `/policy`) 를 읽기만 하며,
 정적 파일도 HTTP Basic 인증 뒤에 있다. 글꼴은 Pretendard Variable · IBM Plex Mono 를 먼저 쓰고 없으면 시스템 글꼴로 폴백한다.
 목록과 진행 중 · 승인 필요 판단의 상세는 탭이 보일 때 1초마다 다시 조회하고, 실패하면 마지막으로 받은 값을 둔 채 경고를 보인다. 헤더의 연결 상태는 마지막 조회 결과를 따른다.
+AI 가 판단 중인 건도 "진행 중" 으로 목록 · 상세에 보인다 (AI 호출 전에 `IN_PROGRESS` 로 저장하고, 끝나면 같은 기록을 최종 결과로 갱신한다).
 헤더는 실행 모드 (`/status` 의 `mode`) 를 함께 보인다. 연결 상태는 화면의 본 조회 (목록 · 상세 · 정책) 만 따르고, 응답이 10초 안에 없으면 실패로 본다.
 
 - 목록 위 "현재 상태": 대상별 규칙의 현재 값 · 임계 · 초과 여부 (`/status`, 1초마다 갱신). 규칙 조회가 실패한 대상은 "지표 조회 실패", 값이 없으면 "—" 와 "값 없음", alert-only 대상은 "알림만 받음". 조회가 실패해도 목록은 그대로 보이고 경고는 이 영역 안에만 뜬다.
 - "정책 설정" (`policy.html`, 현재 상태의 "정책 보기"): `/policy` 의 공통 설정 · 대상별 쿨다운 · 검증 지연 (따로 정한 대상만) · 규칙 (임계 · 가중치 · 심각도, PromQL 은 접힘) · 축소 규칙 (임계) 을 읽기 전용으로 보인다.
 - 판단 상세의 "트리거": 그 판단을 부른 이벤트의 종류 (과부하 · 축소 후보) · 점수 · 상태 · 규칙별 값. 같은 대상 알림이 열린 이벤트에 병합될 때마다 점수 · 규칙 값이 덮어써지므로 마지막으로 갱신된 값이다. `trigger` 가 없으면 카드가 없다.
-- 판단 상세의 "판단 전후 지표": 규칙마다 SVG 선 차트 (임계선 · 판단 시각 마커 · 수집 공백에서 끊김, 스크린리더용 요약). 값이 NaN · ±Inf 인 시점과, 이웃 샘플 간격이 `stepSec` 의 1.5 배를 넘어 응답에서 빠진 구간을 수집 공백으로 보인다 와 "표로 보기". 상세와 따로 불러오며 실패 (502 · 시간 초과) 는 이 카드 안에서만 "다시 시도" 로 보인다. 진행 중 판단은 30초마다 다시 받는다.
+- 판단 상세의 "판단 전후 지표": 규칙마다 SVG 선 차트 (임계선 · 판단 시각 마커 · 수집 공백에서 끊김, 스크린리더용 요약). 값이 NaN · ±Inf 인 시점과, 이웃 샘플 간격이 `stepSec` 의 1.5 배를 넘어 응답에서 빠진 구간을 수집 공백으로 보인다 와 "표로 보기". 상세와 따로 불러오며 실패 (502 · 시간 초과) 는 이 카드 안에서만 "다시 시도" 로 보인다. 진행 중 판단은 1초마다 다시 받는다.
 
 ## API (HTTP Basic, 읽기 전용)
 
@@ -123,7 +124,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 
 축소 이벤트의 한계:
 - 실행 직전 재검사를 통과한 뒤 `SetDesiredCapacity` 호출이 끝나기 전에 과부하가 판단 · 실행까지 마치면, 늦게 도착한 축소가 노드를 다시 줄일 수 있다. 보통은 AWS 호출 한 번의 시간이지만, 응답이 없으면 AWS SDK 가 스스로 재시도해 (30초씩 3회) 최대 약 90초다. 이 재시도 사이에는 정책을 다시 검사하지 않는다. 이때 과부하 판단이 조치 없이 끝났다면 재판단 억제도 적용된다.
-- 축소 실행 · 검증 중에 프로세스가 죽으면 `IN_PROGRESS` 기록이 남아 축소 감지 시각부터 `active-decision-window` (기본 15분) 동안 그 대상의 축소를 판단하지 않는다 (과부하는 판단한다).
+- 축소 판단 · 실행 · 검증 중에 프로세스가 죽으면 `IN_PROGRESS` 기록이 남아 축소 감지 시각부터 `active-decision-window` (기본 15분) 동안 그 대상의 축소를 판단하지 않는다 (과부하는 판단한다).
 - LLM 설정이 없거나 호출 상한에 도달하면 기본 정책 기록은 재판단 억제의 기준이 아니어서, 2번째 노드가 떠 있고 한가한 동안 재알림마다 축소 판단 기록 (`NO_ACTION`) 이 쌓인다.
 
 ## 에이전트 코어 (`agent` 패키지)
@@ -131,8 +132,8 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 이벤트 하나당 판단 기록 (`DEC-yyyyMMdd-NNN`) 하나를 남긴다.
 
 1. 최근 1시간 동안 LLM 을 실제로 부른 판단 (`decidedBy=AI` 이거나 `aiError` 가 있는 것 — 실패한 호출도 센다) 수가 `ai-calls-per-hour-limit` 이상이거나 LLM 설정이 비면 AI 를 부르지 않고 `DEFAULT_POLICY` · `NO_ACTION`.
-2. 멀티턴 tool calling (`POST {base-url}/chat/completions`). 읽기 전용 도구 `query_metrics` · `query_logs` · `describe_ecs_service` · `describe_ecs_scaling` · `describe_asg` · `describe_target_health` · `list_recent_decisions` 를 부르다 `submit_decision` 으로 끝낸다.
-   `max-turns` · `total-timeout` 초과는 `TIMEOUT`, HTTP 오류는 `ERROR`, 인자 계약 위반은 `INVALID_OUTPUT` 으로 기록하고 `DEFAULT_POLICY` · `NO_ACTION`.
+2. 멀티턴 tool calling (Responses API, `POST {base-url}/responses`, `store: false`). 턴마다 직전 응답의 출력 항목 (추론 포함) 을 그대로 되돌려 보내며, 추론 항목은 판단 기록에 저장하지 않는다. 읽기 전용 도구 `query_metrics` · `query_logs` · `describe_ecs_service` · `describe_ecs_scaling` · `describe_asg` · `describe_target_health` · `list_recent_decisions` 를 부르다 `submit_decision` 으로 끝낸다.
+   `max-turns` · `total-timeout` 초과는 `TIMEOUT`, HTTP 오류는 `ERROR` (사유에 상태 코드와 비밀을 가린 응답 본문 앞 500자를 남긴다. 401 은 JDK HTTP 클라이언트가 본문을 버려 상태 코드만 남는다), 인자 계약 위반은 `INVALID_OUTPUT` 으로 기록하고 `DEFAULT_POLICY` · `NO_ACTION`.
    LLM 으로 나가는 내용과 저장하는 `transcript` 는 비밀 가림 (`password` · `secret` · `token` · `api key` · `authorization` 값, `Bearer …`, `AKIA…`, URI 의 `user:pass@`) 을 거친다.
 3. 정책 검사 (AI 출력보다 우선): `NO_ACTION` L1 · `ECS_SET_MAX` · `ECS_STOP_TASK` · `ASG_SET_DESIRED` · `EC2_REBOOT` L2 · `PROPOSE_CHANGE` L3 (`PENDING_APPROVAL`) · 그 밖 L4 (`UNKNOWN_ACTION`).
    위반 코드: `LOW_CONFIDENCE` · `TARGET_NOT_CONFIGURED` · `NOT_SCALE_OUT` · `SCALE_IN_NOT_ALLOWED` · `NOT_SCALE_IN` · `SCALE_IN_RULES_NOT_MET` · `EVENT_CLOSED` · `OUT_OF_RANGE` · `STEP_TOO_LARGE` · `DEPLOYMENT_IN_PROGRESS` · `NOT_AT_MAX` · `TASKS_PENDING` · `TOO_FEW_RUNNING_TASKS` · `TASK_NOT_IN_SERVICE` · `ASG_NOT_ALLOWED` · `INSTANCE_NOT_ALLOWED` · `STATE_UNAVAILABLE` (상태 조회 실패 — 막는다).
@@ -145,7 +146,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 
 WAS 조치 뒤 검증의 한계:
 - 검증하는 8분 동안 이벤트가 열려 있어, 그 사이 새로 넘은 규칙의 알림은 병합만 되고 다시 판단하지 않는다.
-- 검증 중에 프로세스가 죽으면 `IN_PROGRESS` 기록이 남아 감지 시각부터 `active-decision-window` (기본 15분) 동안 그 대상의 과부하 판단이 막힌다.
+- 판단 · 검증 중에 프로세스가 죽으면 `IN_PROGRESS` 기록이 남아 감지 시각부터 `active-decision-window` (기본 15분) 동안 그 대상의 과부하 판단이 막힌다.
 
 ### WAS 최대치 복원
 

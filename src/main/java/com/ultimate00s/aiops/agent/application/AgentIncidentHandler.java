@@ -41,11 +41,12 @@ import java.util.Map;
 import java.util.OptionalDouble;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 
 /**
- * 판단 요청 하나를 끝까지 처리한다: AI 판단 → 정책 검사 → 기록 저장 → (AUTO + 통과한 L2 면) 실행 → 검증 → 이벤트 종료.
- * fail-closed — 판단 기록 insert 가 성공한 뒤에만 실행하고, 어떤 예외가 나도 이벤트를 닫고 기록을 최종 상태로 돌려놓는다.
+ * 판단 요청 하나를 끝까지 처리한다: 진행 중 기록 저장 → AI 판단 → 정책 검사 → 기록 갱신 → (AUTO + 통과한 L2 면) 실행 → 검증 → 이벤트 종료.
+ * fail-closed — 판단 기록 저장이 성공한 뒤에만 실행하고, 어떤 예외가 나도 이벤트를 닫고 기록을 최종 상태로 돌려놓는다.
  */
 @Component
 class AgentIncidentHandler implements IncidentHandler {
@@ -85,7 +86,8 @@ class AgentIncidentHandler implements IncidentHandler {
     /** 처리 중 상태. 예외가 났을 때 무엇을 되돌려야 하는지 판단하는 데 쓴다. */
     private static final class Progress {
         Draft draft;
-        boolean inserted;
+        boolean insertAttempted;
+        boolean aiStarted;
         boolean finalized;
         Stage stage = Stage.BEFORE_EXECUTION;
         String operation;
@@ -133,11 +135,19 @@ class AgentIncidentHandler implements IncidentHandler {
             insertFinal(d, p, Outcome.NO_ACTION);
             return;
         }
+        // 판단하는 동안에도 콘솔에 보이게 먼저 저장한다. decidedBy · aiError 는 비워 둬야 시간당 상한에 세어지지 않는다.
+        d.outcome = Outcome.IN_PROGRESS;
+        d.decisionTitle = "AI 판단 중";
+        d.policy = new Policy(false, List.of());
+        // insert 는 저장된 뒤에도 예외로 끝날 수 있다 (응답 유실) — 시도 전에 표시해 settle 이 정리하게 한다.
+        p.insertAttempted = true;
+        decisions.insert(d.build());
+        p.aiStarted = true;
         Run run = agent.run(event);
         d.transcript = run.transcript();
         if (run.aiError() != null) {
             defaultPolicy(d, run.detail(), run.aiError());
-            insertFinal(d, p, Outcome.NO_ACTION);
+            saveFinal(d, p, Outcome.NO_ACTION);
             return;
         }
         SubmittedDecision s = run.decision();
@@ -148,23 +158,23 @@ class AgentIncidentHandler implements IncidentHandler {
         d.policy = new Policy(verdict.passed(), verdict.violations());
         if (!verdict.passed()) {
             blocked(d, type, verdict, "");
-            insertFinal(d, p, Outcome.POLICY_BLOCKED);
+            saveFinal(d, p, Outcome.POLICY_BLOCKED);
             return;
         }
         switch (type) {
             case NO_ACTION -> {
                 timeline(d, "정책 검사 통과", "L1 · 조치 없음");
-                insertFinal(d, p, Outcome.NO_ACTION);
+                saveFinal(d, p, Outcome.NO_ACTION);
             }
             case PROPOSE_CHANGE -> {
                 timeline(d, "정책 검사 통과", "L3 · 사람의 승인이 필요해 실행하지 않음");
-                insertFinal(d, p, Outcome.PENDING_APPROVAL);
+                saveFinal(d, p, Outcome.PENDING_APPROVAL);
             }
             default -> {
                 if (props.mode() != Mode.AUTO) {
                     timeline(d, "정책 검사 통과", "L2 · " + props.mode() + " 모드라 실행하지 않음");
                     d.execution = new Execution(d.resource, type.operation(), ExecutionStatus.SKIPPED, null);
-                    insertFinal(d, p, Outcome.DRY_RUN);
+                    saveFinal(d, p, Outcome.DRY_RUN);
                 } else {
                     timeline(d, "정책 검사 통과", "L2 · 자동 실행");
                     execute(event, d, p, s, type);
@@ -188,10 +198,8 @@ class AgentIncidentHandler implements IncidentHandler {
     }
 
     private void execute(IncidentEvent event, Draft d, Progress p, SubmittedDecision s, ActionType type) {
-        d.outcome = Outcome.IN_PROGRESS;
         // fail-closed: 기록이 저장되지 않으면 여기서 예외로 빠져 실행하지 않는다.
-        decisions.insert(d.build());
-        p.inserted = true;
+        decisions.save(d.build());
         // 판단 · 저장 사이에 상태가 바뀌었을 수 있다 — 실행 직전에 다시 검사한다.
         Verdict again = check(event, s);
         if (!again.passed()) {
@@ -297,8 +305,11 @@ class AgentIncidentHandler implements IncidentHandler {
     /** 예외로 빠져나온 경우 — 이미 저장된 기록이 IN_PROGRESS 로 남지 않게 최종 상태로 갱신을 시도한다. */
     private void settle(Progress p, RuntimeException cause) {
         Draft d = p.draft;
-        if (d == null || !p.inserted || p.finalized) {
+        if (d == null || !p.insertAttempted || p.finalized) {
             return;
+        }
+        if (!p.aiStarted && cause instanceof DuplicateKeyException) {
+            return; // 같은 ID 의 다른 기록이다 — 덮어쓰지 않는다.
         }
         Outcome outcome = switch (p.stage) {
             case EXECUTED -> Outcome.EXECUTED;
@@ -309,6 +320,9 @@ class AgentIncidentHandler implements IncidentHandler {
         if (outcome == Outcome.EXECUTION_FAILED) {
             d.execution = new Execution(d.resource, p.operation, ExecutionStatus.FAILED, error);
             timeline(d, "조치 실패", error);
+        } else if (d.decidedBy == null) {
+            // AI 를 부르기 전이면 aiError 를 비운다 — 시간당 상한 · 재판단 억제가 판단한 것으로 세지 않게.
+            defaultPolicy(d, "처리 중 오류 · " + error, p.aiStarted ? DecisionAgent.ERROR : null);
         } else if (outcome == Outcome.NO_ACTION) {
             d.aiError = DecisionAgent.ERROR;
             timeline(d, "정책 검사 차단", "처리 중 오류로 실행하지 않음 · " + error);
@@ -327,7 +341,7 @@ class AgentIncidentHandler implements IncidentHandler {
             return "LLM 설정이 비어 있어 AI 판단을 사용하지 않음";
         }
         int limit = props.policy().aiCallsPerHourLimit();
-        // shortcut: 동시 사건은 기록 저장 전이라 상한을 조금 넘길 수 있다, 엄격한 상한이 필요하면 호출 전에 카운터를 원자적으로 올린다
+        // shortcut: 동시 사건은 판단이 끝나야 세어져 상한을 조금 넘길 수 있다, 엄격한 상한이 필요하면 호출 전에 카운터를 원자적으로 올린다
         long used = decisions.countAiAttemptsSince(clock.instant().minus(AI_LIMIT_WINDOW));
         return used >= limit ? "시간당 AI 판단 상한 (" + limit + "회) 도달" : null;
     }
@@ -381,7 +395,6 @@ class AgentIncidentHandler implements IncidentHandler {
         d.outcome = outcome;
         d.durationMs = Duration.between(d.decidedAt, clock.instant()).toMillis();
         decisions.insert(d.build());
-        p.inserted = true;
         p.finalized = true;
     }
 

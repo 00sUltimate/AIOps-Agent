@@ -37,10 +37,13 @@ public final class AgentFakes {
         public final Deque<Object> script = new ArrayDeque<>();
         public final List<List<ChatMessage>> requests = new ArrayList<>();
         private final AtomicInteger ids = new AtomicInteger();
+        /** LLM 호출이 진행 중인 시점에 실행된다. */
+        public Runnable onChat = () -> { };
 
         @Override
         public ChatResponse chat(List<ChatMessage> messages, List<ToolSpec> tools) {
             requests.add(messages);
+            onChat.run();
             Object next = script.poll();
             if (next == null) {
                 throw new IllegalStateException("스크립트가 비었다");
@@ -52,7 +55,7 @@ public final class AgentFakes {
         }
 
         public FakeLlm call(String tool, String args) {
-            script.add(new ChatResponse(null, List.of(new ToolCall("call-" + ids.incrementAndGet(), tool, args))));
+            script.add(new ChatResponse(null, List.of(new ToolCall("call-" + ids.incrementAndGet(), tool, args)), null));
             return this;
         }
 

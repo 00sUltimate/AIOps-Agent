@@ -15,7 +15,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 class OpenAiCompatibleLlmClientTests {
@@ -63,42 +62,58 @@ class OpenAiCompatibleLlmClientTests {
     static final List<ToolSpec> TOOLS = List.of(new ToolSpec("query_metrics", "d",
             Map.of("type", "object", "properties", Map.of())));
 
+    static final String REASONING = "{\"type\":\"reasoning\",\"id\":\"rs_1\",\"summary\":[],\"encrypted_content\":\"gAAA\"}";
+    static final String CALL = """
+            {"type":"function_call","id":"fc_1","call_id":"call_1","name":"query_metrics",
+             "arguments":"{\\"promql\\":\\"up\\"}","status":"completed"}""";
+    static final String TEXT = """
+            {"type":"message","id":"msg_1","role":"assistant","status":"completed",
+             "content":[{"type":"output_text","text":"생각 ","annotations":[]},{"type":"output_text","text":"중"}]}""";
+
     @Test
-    void sendsChatCompletionsRequestAndParsesToolCalls() throws Exception {
-        response.set("""
-                {"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[
-                  {"id":"call_1","type":"function","function":{"name":"query_metrics","arguments":"{\\"promql\\":\\"up\\"}"}}]}}]}
-                """);
-        LlmClient c = client(Duration.ofSeconds(5));
-        List<ChatMessage> messages = List.of(ChatMessage.system("sys"), ChatMessage.user("hi"),
-                ChatMessage.assistant(null, List.of(new ToolCall("call_0", "describe_ecs_service", "{}"))),
-                ChatMessage.tool("call_0", "{\"desiredCount\":2}"));
+    void sendsResponsesRequestAndParsesToolCalls() throws Exception {
+        response.set("{\"output\":[" + REASONING + "," + CALL + "]}");
 
-        ChatResponse res = c.chat(messages, TOOLS);
+        ChatResponse res = client(Duration.ofSeconds(5))
+                .chat(List.of(ChatMessage.system("sys"), ChatMessage.user("hi")), TOOLS);
 
-        assertThat(path.get()).isEqualTo("/v1/chat/completions");
+        assertThat(path.get()).isEqualTo("/v1/responses");
         assertThat(auth.get()).isEqualTo("Bearer sk-test");
-        JsonNode sent = json.readTree(body.get());
-        assertThat(sent.path("model").stringValue()).isEqualTo("gpt-x");
-        assertThat(sent.path("tool_choice").stringValue()).isEqualTo("auto");
-        assertThat(sent.path("tools").path(0).path("type").stringValue()).isEqualTo("function");
-        assertThat(sent.path("tools").path(0).path("function").path("name").stringValue()).isEqualTo("query_metrics");
-        JsonNode assistant = sent.path("messages").path(2);
-        assertThat(assistant.path("tool_calls").path(0).path("function").path("name").stringValue())
-                .isEqualTo("describe_ecs_service");
-        assertThat(sent.path("messages").path(3).path("role").stringValue()).isEqualTo("tool");
-        assertThat(sent.path("messages").path(3).path("tool_call_id").stringValue()).isEqualTo("call_0");
-
+        assertThat(json.readTree(body.get())).isEqualTo(json.readTree("""
+                {"model":"gpt-x","input":[{"role":"system","content":"sys"},{"role":"user","content":"hi"}],
+                 "tools":[{"type":"function","name":"query_metrics","description":"d",
+                   "parameters":{"type":"object","properties":{}},"strict":false}],
+                 "tool_choice":"auto","store":false,"include":["reasoning.encrypted_content"]}
+                """));
         assertThat(res.content()).isNull();
         assertThat(res.toolCalls()).containsExactly(new ToolCall("call_1", "query_metrics", "{\"promql\":\"up\"}"));
     }
 
     @Test
-    void parsesTextOnlyResponse() throws Exception {
-        response.set("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"생각 중\"}}]}");
-        ChatResponse res = client(Duration.ofSeconds(5)).chat(List.of(ChatMessage.user("hi")), TOOLS);
+    void nextTurnEchoesOutputItemsUnchangedWithToolResult() throws Exception {
+        response.set("{\"output\":[" + REASONING + "," + CALL + "]}");
+        LlmClient c = client(Duration.ofSeconds(5));
+        ChatResponse first = c.chat(List.of(ChatMessage.user("hi")), TOOLS);
+
+        c.chat(List.of(ChatMessage.user("hi"), ChatMessage.assistant(first),
+                ChatMessage.tool(first.toolCalls().get(0).id(), "[1]")), TOOLS);
+
+        assertThat(json.readTree(body.get()).path("input")).isEqualTo(json.readTree(
+                "[{\"role\":\"user\",\"content\":\"hi\"}," + REASONING + "," + CALL
+                        + ",{\"type\":\"function_call_output\",\"call_id\":\"call_1\",\"output\":\"[1]\"}]"));
+    }
+
+    @Test
+    void parsesTextOnlyResponseAndEchoesItBeforeNextUserMessage() throws Exception {
+        response.set("{\"output\":[" + TEXT + "]}");
+        LlmClient c = client(Duration.ofSeconds(5));
+        ChatResponse res = c.chat(List.of(ChatMessage.user("hi")), TOOLS);
         assertThat(res.content()).isEqualTo("생각 중");
         assertThat(res.toolCalls()).isEmpty();
+
+        c.chat(List.of(ChatMessage.assistant(res), ChatMessage.user("go")), TOOLS);
+        assertThat(json.readTree(body.get()).path("input")).isEqualTo(json.readTree(
+                "[" + TEXT + ",{\"role\":\"user\",\"content\":\"go\"}]"));
     }
 
     @Test
@@ -122,7 +137,7 @@ class OpenAiCompatibleLlmClientTests {
     }
 
     @Test
-    void missingChoicesIsError() throws Exception {
+    void missingOutputIsError() throws Exception {
         response.set("{\"object\":\"error\"}");
         LlmClient c = client(Duration.ofSeconds(5));
         assertThatThrownBy(() -> c.chat(List.of(ChatMessage.user("hi")), TOOLS))
