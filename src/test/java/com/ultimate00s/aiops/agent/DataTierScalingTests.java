@@ -15,6 +15,7 @@ import com.ultimate00s.aiops.decision.domain.Decision;
 import com.ultimate00s.aiops.decision.domain.Decision.ExecutionStatus;
 import com.ultimate00s.aiops.decision.domain.Outcome;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Kind;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
@@ -99,9 +100,21 @@ class DataTierScalingTests {
 
     void fire(String target, String rule, double value) throws Exception {
         metrics.values.put(props.policy().targets().get(target).rules().get(rule).promql(), value);
+        send(target, "");
+    }
+
+    /** 2번째 노드가 떠 있고 축소 규칙이 모두 임계 미만인 상태로 축소 후보 알림을 보낸다. */
+    void fireScaleIn(String target, String asg) throws Exception {
+        cloud.asgs.put(asg, new AsgState(asg, 0, 1, 1, List.of()));
+        props.policy().targets().get(target).scaleInRules().values()
+                .forEach(r -> metrics.values.put(r.promql(), r.threshold() / 2));
+        send(target, ",\"scale_in\":\"true\"");
+    }
+
+    void send(String target, String labels) throws Exception {
         MockMvcBuilders.webAppContextSetup(context).build().perform(post("/internal/v1/alerts")
                 .header("Authorization", "Bearer test-token").contentType(MediaType.APPLICATION_JSON)
-                .content("{\"alerts\":[{\"status\":\"firing\",\"labels\":{\"target\":\"" + target + "\"}}]}"))
+                .content("{\"alerts\":[{\"status\":\"firing\",\"labels\":{\"target\":\"" + target + "\"" + labels + "}}]}"))
                 .andExpect(status().isAccepted());
     }
 
@@ -173,6 +186,39 @@ class DataTierScalingTests {
     }
 
     @ParameterizedTest
+    @CsvSource({"postgres:main, asg-pg, 3", "redis:main, asg-redis, 2", "mongodb:main, asg-mongo, 2"})
+    void scaleInAlertRecordsOneToZeroProposalInDryRun(String target, String asg, int ruleCount) throws Exception {
+        propose(asg, 0);
+        fireScaleIn(target, asg);
+
+        assertThat(mongo.findAll(IncidentEvent.class)).singleElement().satisfies(e -> {
+            assertThat(e.kind()).isEqualTo(Kind.SCALE_IN);
+            assertThat(e.title()).endsWith("저사용 (축소 후보)");
+            assertThat(e.rules()).hasSize(ruleCount);
+        });
+        Decision d = onlyDecision();
+        assertThat(d.outcome()).isEqualTo(Outcome.DRY_RUN);
+        assertThat(d.action().params()).isEqualTo(Map.of("name", asg, "desiredCapacity", 0));
+        assertThat(d.execution().status()).isEqualTo(ExecutionStatus.SKIPPED);
+        assertThat(cloud.executions).isEmpty();
+        assertThat(llm.sentText()).contains("축소 후보가 감지됐다").contains("허용 ASG: " + asg + " (");
+    }
+
+    @Test
+    void scaleOutUnderScaleInEventIsRejected() throws Exception {
+        propose("asg-pg", 1);
+        cloud.asgs.put("asg-pg", new AsgState("asg-pg", 0, 1, 0, List.of()));
+        props.policy().targets().get("postgres:main").scaleInRules().values()
+                .forEach(r -> metrics.values.put(r.promql(), r.threshold() / 2));
+        send("postgres:main", ",\"scale_in\":\"true\"");
+
+        Decision d = onlyDecision();
+        assertThat(d.outcome()).isEqualTo(Outcome.POLICY_BLOCKED);
+        assertThat(d.policy().violations()).containsExactly(PolicyValidator.NOT_SCALE_IN);
+        assertThat(cloud.executions).isEmpty();
+    }
+
+    @ParameterizedTest
     @CsvSource({"ecs:was-api, error_5xx, asg-pg, POLICY_BLOCKED", "ecs:was-api, error_5xx, asg-free, DRY_RUN",
             "redis:main, cpu_high, asg-pg, POLICY_BLOCKED", "redis:main, cpu_high, asg-redis, DRY_RUN"})
     void asgMemberRebootOnlyByOwner(String target, String rule, String asg, Outcome outcome) throws Exception {
@@ -227,6 +273,14 @@ class DataTierScalingTests {
     void hostCpuRuleReadsOwnRole(String target, String role) {
         assertThat(props.policy().targets().get(target).rules().get("cpu_high").promql())
                 .contains("role=\"" + role + "\"");
+    }
+
+    // 한 노드의 수집이 끊기면 합이 작아 보이므로, 두 노드가 모두 보일 때만 값이 있어야 한다.
+    @ParameterizedTest
+    @CsvSource({"postgres:main, cpu_sum", "postgres:main, conn_sum", "redis:main, cpu_sum", "mongodb:main, cpu_sum"})
+    void scaleInSumRuleHasValueOnlyWithTwoNodes(String target, String rule) {
+        assertThat(props.policy().targets().get(target).scaleInRules().get(rule).promql())
+                .contains(" and count(").endsWith(" >= 2");
     }
 
     @Test

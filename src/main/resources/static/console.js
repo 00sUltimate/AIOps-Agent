@@ -30,6 +30,9 @@ export const VIOLATION = {
   DEPLOYMENT_IN_PROGRESS: "배포 진행 중",
   NOT_SCALE_OUT: "현재보다 늘리는 조치가 아님",
   SCALE_IN_NOT_ALLOWED: "현재보다 줄이는 조치는 허용되지 않음",
+  NOT_SCALE_IN: "축소 이벤트에서는 2번째 노드를 줄이는 조치만 허용",
+  SCALE_IN_RULES_NOT_MET: "축소 규칙을 만족하지 않음 (임계 이상이거나 값 없음)",
+  EVENT_CLOSED: "판단 중 축소 이벤트가 닫힘 (과부하 발생 등)",
   OUT_OF_RANGE: "허용 범위를 벗어남",
   STEP_TOO_LARGE: "한 번에 바꾸는 폭이 큼",
   TASK_NOT_IN_SERVICE: "서비스에 속하지 않은 태스크",
@@ -142,6 +145,7 @@ async function request(url, signal, conn) {
 
 // 심각도는 규칙의 고정 속성이라 색을 쓰지 않는다 (색은 현재 초과 여부에만)
 export const SEVERITY = { WARNING: "경고", CRITICAL: "심각" };
+export const EVENT_KIND = { OVERLOAD: "과부하", SCALE_IN: "축소 후보" };
 export const EVENT_STATUS = { OPEN: "열림", DECIDED: "판단됨", CLOSED: "닫힘", SUPPRESSED: "억제됨" };
 
 export function severityTag(s) {

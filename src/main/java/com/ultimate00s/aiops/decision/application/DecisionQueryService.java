@@ -15,6 +15,7 @@ import com.ultimate00s.aiops.decision.domain.DecisionRepository.SearchResult;
 import com.ultimate00s.aiops.decision.domain.Outcome;
 import com.ultimate00s.aiops.trigger.domain.EventRepository;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Kind;
 import com.ultimate00s.aiops.trigger.domain.MetricsClient;
 import com.ultimate00s.aiops.trigger.domain.RuleResult;
 import com.ultimate00s.aiops.trigger.domain.Unit;
@@ -92,7 +93,10 @@ public class DecisionQueryService {
         Instant now = clock.instant();
         Instant to = (after.isAfter(now) ? now : after).truncatedTo(ChronoUnit.SECONDS);
         Target target = decision.target() == null ? null : props.policy().targets().get(decision.target());
-        List<Map.Entry<String, Rule>> rules = target == null ? List.of() : List.copyOf(target.rules().entrySet());
+        Kind kind = decision.eventId() == null ? Kind.OVERLOAD
+                : events.findById(decision.eventId()).map(IncidentEvent::kind).orElse(Kind.OVERLOAD);
+        List<Map.Entry<String, Rule>> rules = target == null ? List.of()
+                : List.copyOf(target.rulesFor(kind).entrySet());
         // 판단 시각이 미래라 창이 비면 조회할 구간이 없다.
         if (!to.isAfter(from)) {
             return new MetricsRange(from, to, METRICS_STEP.toSeconds(), rules.stream()
@@ -189,10 +193,10 @@ public class DecisionQueryService {
     }
 
     // 저장값의 NaN · ±Inf 는 JSON 숫자로 쓸 수 없어 응답에서만 null 로 바꾼다.
-    public record Trigger(String eventId, Double score, IncidentEvent.Status status, Instant openedAt,
+    public record Trigger(String eventId, Kind kind, Double score, IncidentEvent.Status status, Instant openedAt,
             List<RuleResult> rules) {
         static Trigger of(IncidentEvent e) {
-            return new Trigger(e.id(), Double.isFinite(e.score()) ? e.score() : null, e.status(), e.openedAt(),
+            return new Trigger(e.id(), e.kind(), Double.isFinite(e.score()) ? e.score() : null, e.status(), e.openedAt(),
                     e.rules() == null ? null : e.rules().stream().map(RuleResult::withFiniteValue).toList());
         }
     }

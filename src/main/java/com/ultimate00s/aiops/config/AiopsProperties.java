@@ -1,6 +1,7 @@
 package com.ultimate00s.aiops.config;
 
 import com.ultimate00s.aiops.decision.domain.Decision.Mode;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Kind;
 import com.ultimate00s.aiops.trigger.domain.Severity;
 import com.ultimate00s.aiops.trigger.domain.Unit;
 import jakarta.validation.Valid;
@@ -129,8 +130,9 @@ public record AiopsProperties(
 
     // asg 는 이 대상만 조정 · 구성원 재부팅할 수 있는 ASG 이름이다. 키가 없으면 (null) 주인 없는 허용 목록 ASG 만 다루고,
     // 키는 있는데 비면 ("") 미설정이라 조정과 ASG 구성원 재부팅을 막는다.
+    // scaleInRules 가 없는 대상은 축소 이벤트를 만들지 않는다. 축소 규칙의 weight · severity 는 판정에 쓰지 않는다.
     public record Target(@NotBlank String resource, boolean alertOnly, Duration cooldown, String asg,
-            Map<String, @Valid Rule> rules) {
+            Map<String, @Valid Rule> rules, Map<String, @Valid Rule> scaleInRules) {
 
         private static final Duration DEFAULT_COOLDOWN = Duration.ofMinutes(5);
 
@@ -139,6 +141,11 @@ public record AiopsProperties(
             asg = asg == null ? null : asg.trim();
             // 빈 맵 (rules: {}) 은 바인딩되지 않고 null 로 온다.
             rules = rules == null ? Map.of() : rules;
+            scaleInRules = scaleInRules == null ? Map.of() : scaleInRules;
+        }
+
+        public Map<String, Rule> rulesFor(Kind kind) {
+            return kind == Kind.SCALE_IN ? scaleInRules : rules;
         }
     }
 

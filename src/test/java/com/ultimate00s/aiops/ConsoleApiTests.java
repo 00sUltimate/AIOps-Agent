@@ -203,7 +203,8 @@ class ConsoleApiTests {
         mongo.insert(new IncidentEvent("EVT-1", WAS, "ECS / WAS", "WAS CPU 임계치 초과",
                 List.of(new RuleResult("cpu_high", "WAS CPU 임계치 초과", 0.91, 0.7, Severity.WARNING, Unit.PERCENT, true),
                         new RuleResult("p95_high", "WAS 응답 지연 상승", null, 0.8, Severity.WARNING, Unit.SECONDS, false)),
-                1.3, IncidentEvent.Status.CLOSED, null, opened, opened, opened.plusSeconds(60), null));
+                1.3, IncidentEvent.Status.CLOSED, null, opened, opened, opened.plusSeconds(60), null,
+                null));
         saveDecision("DEC-T", "EVT-1", WAS, opened.plusSeconds(5));
 
         call("/api/v1/aiops/decisions/DEC-T").andExpect(status().isOk())
@@ -223,12 +224,26 @@ class ConsoleApiTests {
     }
 
     @Test
+    void scaleInDecisionShowsKindAndScaleInRuleSeries() throws Exception {
+        Instant opened = Instant.now().minus(2, ChronoUnit.HOURS);
+        mongo.insert(new IncidentEvent("EVT-IN", "redis:main", "Redis / Sentinel", "저사용", List.of(), 0,
+                IncidentEvent.Status.CLOSED, null, opened, opened, opened, null, IncidentEvent.Kind.SCALE_IN));
+        saveDecision("DEC-IN", "EVT-IN", "redis:main", opened);
+        call("/api/v1/aiops/decisions/DEC-IN").andExpect(status().isOk())
+                .andExpect(jsonPath("$.trigger.kind").value("SCALE_IN"));
+        call("/api/v1/aiops/decisions/DEC-IN/metrics").andExpect(status().isOk())
+                .andExpect(jsonPath("$.series[*].name", contains("cpu_sum", "repl_lag")));
+        call("/api/v1/aiops/policy").andExpect(status().isOk())
+                .andExpect(jsonPath("$.targets['redis:main'].scaleInRules.cpu_sum.threshold").value(0.4));
+    }
+
+    @Test
     void detailTriggerRendersNonFiniteScoreAndValuesAsNull() throws Exception {
         Instant opened = Instant.parse("2026-12-21T05:30:00Z");
         mongo.insert(new IncidentEvent("EVT-INF", WAS, "ECS / WAS", "WAS CPU 임계치 초과",
                 List.of(new RuleResult("cpu_high", "WAS CPU 임계치 초과", Double.POSITIVE_INFINITY, 0.7,
                         Severity.WARNING, Unit.PERCENT, true)),
-                Double.POSITIVE_INFINITY, IncidentEvent.Status.CLOSED, null, opened, opened, opened, null));
+                Double.POSITIVE_INFINITY, IncidentEvent.Status.CLOSED, null, opened, opened, opened, null, null));
         saveDecision("DEC-INF", "EVT-INF", WAS, opened.plusSeconds(5));
         String body = call("/api/v1/aiops/decisions/DEC-INF").andExpect(status().isOk())
                 .andExpect(jsonPath("$.trigger.eventId").value("EVT-INF"))

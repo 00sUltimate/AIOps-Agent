@@ -78,6 +78,21 @@ class ThresholdEvaluatorTests {
     }
 
     @Test
+    void scaleInPassesOnlyWhenEveryRuleHasValueBelowThreshold() {
+        TriggerFakes.FakeMetrics metrics = new TriggerFakes.FakeMetrics();
+        ThresholdEvaluator evaluator = new ThresholdEvaluator(metrics);
+        Map<String, Rule> rules = Map.of("a", rule("a", 10, 1.0, Severity.WARNING),
+                "b", rule("b", 10, 1.0, Severity.WARNING));
+        metrics.values.putAll(Map.of("a", 1.0, "b", 9.9));
+        assertThat(evaluator.evaluateScaleIn(rules).passed()).isTrue();
+        metrics.values.put("b", 10.0);
+        assertThat(evaluator.evaluateScaleIn(rules).passed()).isFalse();
+        metrics.values.remove("b");
+        assertThat(evaluator.evaluateScaleIn(rules).passed()).isFalse();
+        assertThat(evaluator.evaluateScaleIn(Map.of()).passed()).isFalse();
+    }
+
+    @Test
     void valueEqualToThresholdIsNotBreached() {
         Evaluation e = eval(Map.of("a", 10.0), Map.of("a", rule("a", 10, 1.0, Severity.CRITICAL)));
         assertThat(e.results()).singleElement().extracting(r -> r.breached()).isEqualTo(false);

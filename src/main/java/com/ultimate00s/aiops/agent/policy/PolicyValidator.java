@@ -6,6 +6,8 @@ import com.ultimate00s.aiops.agent.cloud.CloudGateway.EcsService;
 import com.ultimate00s.aiops.agent.tool.SubmittedDecision;
 import com.ultimate00s.aiops.config.AiopsProperties;
 import com.ultimate00s.aiops.config.AiopsProperties.Aws;
+import com.ultimate00s.aiops.trigger.application.ThresholdEvaluator;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Kind;
 import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
@@ -25,6 +27,9 @@ public class PolicyValidator {
     public static final String DEPLOYMENT_IN_PROGRESS = "DEPLOYMENT_IN_PROGRESS";
     public static final String NOT_SCALE_OUT = "NOT_SCALE_OUT";
     public static final String SCALE_IN_NOT_ALLOWED = "SCALE_IN_NOT_ALLOWED";
+    public static final String NOT_SCALE_IN = "NOT_SCALE_IN";
+    public static final String SCALE_IN_RULES_NOT_MET = "SCALE_IN_RULES_NOT_MET";
+    public static final String EVENT_CLOSED = "EVENT_CLOSED";
     public static final String OUT_OF_RANGE = "OUT_OF_RANGE";
     public static final String STEP_TOO_LARGE = "STEP_TOO_LARGE";
     public static final String TASK_NOT_IN_SERVICE = "TASK_NOT_IN_SERVICE";
@@ -43,14 +48,19 @@ public class PolicyValidator {
 
     private final AiopsProperties props;
     private final CloudGateway cloud;
+    private final ThresholdEvaluator evaluator;
 
-    public PolicyValidator(AiopsProperties props, CloudGateway cloud) {
+    public PolicyValidator(AiopsProperties props, CloudGateway cloud, ThresholdEvaluator evaluator) {
         this.props = props;
         this.cloud = cloud;
+        this.evaluator = evaluator;
     }
 
-    /** target 은 이벤트 대상 — ASG 조정 · 재부팅은 그 ASG 를 다룰 수 있는 대상에게만 허용한다. */
-    public Verdict check(String target, SubmittedDecision d) {
+    /**
+     * target 은 이벤트 대상 — ASG 조정 · 재부팅은 그 ASG 를 다룰 수 있는 대상에게만 허용한다.
+     * kind 는 이벤트 종류 — 과부하는 늘리기만, 축소는 그 대상 ASG 의 1 → 0 만 허용한다.
+     */
+    public Verdict check(String target, Kind kind, SubmittedDecision d) {
         ActionType action = d.actionType().orElse(null);
         if (action == null) {
             return new Verdict(ActionType.UNKNOWN_LEVEL, List.of(UNKNOWN_ACTION));
@@ -62,12 +72,17 @@ public class PolicyValidator {
         if (d.confidence() < props.policy().minConfidence()) {
             violations.add(LOW_CONFIDENCE);
         }
+        // 승인 대기 (PROPOSE_CHANGE) 도 막는다 — 급하지 않은 축소가 활성 판단으로 남아 과부하 알림을 억제하지 않게 한다.
+        if (kind == Kind.SCALE_IN && action != ActionType.ASG_SET_DESIRED) {
+            violations.add(NOT_SCALE_IN);
+            return new Verdict(action.level(), List.copyOf(violations));
+        }
         try {
             switch (action) {
                 case ECS_SCALE_OUT -> checkScaleOut(d.intParam("desiredCount"), violations);
                 case ECS_STOP_TASK -> checkStopTask(d.stringParam("taskArn"), violations);
                 case ASG_SET_DESIRED ->
-                        checkAsg(target, d.stringParam("name"), d.intParam("desiredCapacity"), violations);
+                        checkAsg(target, kind, d.stringParam("name"), d.intParam("desiredCapacity"), violations);
                 case EC2_REBOOT -> checkReboot(target, d.stringParam("instanceId"), violations);
                 case NO_ACTION, PROPOSE_CHANGE -> {
                 }
@@ -117,7 +132,7 @@ public class PolicyValidator {
         return asg == null ? !props.policy().asgOwnedByOther(target, name) : asg.equals(name);
     }
 
-    private void checkAsg(String target, String name, int desired, List<String> violations) {
+    private void checkAsg(String target, Kind kind, String name, int desired, List<String> violations) {
         var asg = props.aws().asg();
         if ("".equals(props.policy().targets().get(target).asg()) || asg.names().isEmpty()) {
             violations.add(TARGET_NOT_CONFIGURED);
@@ -132,11 +147,29 @@ public class PolicyValidator {
         if (desired < current.minSize() || desired > current.maxSize()) {
             violations.add(OUT_OF_RANGE);
         }
-        if (desired < current.desiredCapacity()) {
+        if (kind == Kind.SCALE_IN) {
+            checkScaleIn(target, current.desiredCapacity(), desired, violations);
+        } else if (desired < current.desiredCapacity()) {
             violations.add(SCALE_IN_NOT_ALLOWED);
         }
         if (Math.abs(desired - current.desiredCapacity()) > asg.maxStep()) {
             violations.add(STEP_TOO_LARGE);
+        }
+    }
+
+    private void checkScaleIn(String target, int current, int desired, List<String> violations) {
+        var policy = props.policy().targets().get(target);
+        // 자기 ASG 가 정해지지 않은 대상 (WAS) 은 줄이지 않는다.
+        if (policy.asg() == null) {
+            violations.add(SCALE_IN_NOT_ALLOWED);
+            return;
+        }
+        if (current != 1 || desired != 0) {
+            violations.add(NOT_SCALE_IN);
+        }
+        // 판단하는 동안 상황이 바뀌었을 수 있어 이벤트에 저장된 값이 아니라 지금 값을 다시 읽는다.
+        if (!evaluator.evaluateScaleIn(policy.scaleInRules()).passed()) {
+            violations.add(SCALE_IN_RULES_NOT_MET);
         }
     }
 

@@ -24,7 +24,7 @@ class AiopsPropertiesTests {
 
     @Test
     void targetAsgNameIsTrimmedLikeTheAllowlist() {
-        assertThat(new AiopsProperties.Target("R", false, null, " asg-a ", null).asg()).isEqualTo("asg-a");
+        assertThat(new AiopsProperties.Target("R", false, null, " asg-a ", null, null).asg()).isEqualTo("asg-a");
     }
 
     @Test

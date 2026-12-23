@@ -23,7 +23,7 @@ public record SubmittedDecision(String diagnosis, String action, Map<String, Obj
     }
 
     static final List<String> DIAGNOSES = List.of("WAS_SATURATION", "DB_BOTTLENECK", "CACHE_PRESSURE",
-            "UNHEALTHY_TASK", "TRANSIENT", "UNKNOWN");
+            "UNHEALTHY_TASK", "UNDERUTILIZED", "TRANSIENT", "UNKNOWN");
     static final int TITLE_MAX = 200;
     static final int TEXT_MAX = 2_000;
     static final int EVIDENCE_MAX = 10;

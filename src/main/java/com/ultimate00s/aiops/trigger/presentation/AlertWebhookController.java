@@ -4,6 +4,7 @@ import com.ultimate00s.aiops.config.AiopsProperties;
 import com.ultimate00s.aiops.config.BusinessException;
 import com.ultimate00s.aiops.config.ErrorCode;
 import com.ultimate00s.aiops.trigger.application.AlertTriggerService;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Kind;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.LinkedHashSet;
@@ -48,17 +49,20 @@ class AlertWebhookController {
                 || !MessageDigest.isEqual(authorization.getBytes(StandardCharsets.UTF_8), expected)) {
             throw new BusinessException(ErrorCode.ERR_UNAUTHORIZED, "웹훅 토큰이 올바르지 않습니다.");
         }
-        Set<String> targets = new LinkedHashSet<>();
+        Set<String> overloads = new LinkedHashSet<>();
+        Set<String> scaleIns = new LinkedHashSet<>();
         for (Alert alert : payload.alerts() == null ? List.<Alert>of() : payload.alerts()) {
             String target = alert.labels() == null ? null : alert.labels().get("target");
             // notify_only 알림은 사람 알림 전용이라 판단 경로에 넣지 않는다.
             boolean notifyOnly = alert.labels() != null && "true".equals(alert.labels().get("notify_only"));
             if ("firing".equals(alert.status()) && !notifyOnly && target != null && service.knows(target)) {
-                targets.add(target);
+                ("true".equals(alert.labels().get("scale_in")) ? scaleIns : overloads).add(target);
             } else {
                 log.info("처리 대상이 아닌 알림 무시: status={}, target={}", alert.status(), target);
             }
         }
-        targets.forEach(service::onFiring);
+        // 한 본문에 둘이 섞이면 과부하를 먼저 처리해 축소가 물러나게 한다.
+        overloads.forEach(t -> service.onFiring(t, Kind.OVERLOAD));
+        scaleIns.forEach(t -> service.onFiring(t, Kind.SCALE_IN));
     }
 }

@@ -1,6 +1,6 @@
 import {
   h, kst, outcomeTag, durationText, fetchJson, label, now, every, staleNotice, keepFocus, REFRESH_MS,
-  MODE, DECIDED_BY, AI_ERROR, VIOLATION, EVENT_STATUS, fmtValue, ruleRow, loadMode, withGaps,
+  MODE, DECIDED_BY, AI_ERROR, VIOLATION, EVENT_KIND, EVENT_STATUS, fmtValue, ruleRow, loadMode, withGaps,
 } from "./console.js";
 
 const app = document.getElementById("app");
@@ -124,6 +124,7 @@ function transcriptCard(list) {
 
 function triggerCard(t) {
   const kids = [kv([
+    ["이벤트 종류", label(EVENT_KIND, t.kind) ?? "—"],
     ["점수", t.score == null ? "—" : String(Number(t.score.toFixed(2)))],
     ["이벤트 상태", label(EVENT_STATUS, t.status) ?? "—"],
     ["감지 시각", t.openedAt ? `${kst(t.openedAt).date} ${kst(t.openedAt).time}` : "—"],
