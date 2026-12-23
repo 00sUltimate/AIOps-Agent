@@ -50,7 +50,9 @@ aiops:
         verify-delay: 8m
         rules:
           # 서비스 평균 CPU. job 은 Prometheus 수집 설정의 WAS job 이름이다. 비율은 warning 점수로 통과할 수 없어 critical 이다.
-          cpu_high:    { title: "WAS CPU 임계치 초과", promql: "avg(process_cpu_usage{job=\"was\"})", threshold: 0.7, weight: 1.0, severity: critical, unit: percent }
+          # process_cpu_usage 는 호스트 코어 기준이라 코어 수를 곱해 쓴 코어 수로 바꾼다. 코어는 웹훅 때 한 번만 조회하므로 1분 평균을 본다.
+          # 0.5 는 WAS 태스크의 CPU 한도(인프라 저장소 AIOps 의 태스크 cpu = 512)다. 한도를 바꾸면 같이 고친다.
+          cpu_high:    { title: "WAS CPU 임계치 초과", promql: "avg(avg_over_time(process_cpu_usage{job=\"was\"}[1m]) * system_cpu_count{job=\"was\"}) / 0.5", threshold: 0.7, weight: 1.0, severity: critical, unit: percent }
           p95_high:    { title: "WAS 응답 지연 상승", promql: "histogram_quantile(0.95, sum(rate(http_server_requests_seconds_bucket[3m])) by (le))", threshold: 0.8, weight: 1.0, severity: warning, unit: seconds }
           error_5xx:   { title: "WAS 5xx 비율 상승", promql: "sum(rate(http_server_requests_seconds_count{status=~\"5..\"}[2m])) / sum(rate(http_server_requests_seconds_count[2m]))", threshold: 0.02, weight: 1.0, severity: critical, unit: percent }
       # 데이터 계층. asg 는 2번째 노드 ASG 이름이고 aws.asg.names 에도 있어야 한다. 비면 그 계층의 ASG 조정 제안을 막는다.
