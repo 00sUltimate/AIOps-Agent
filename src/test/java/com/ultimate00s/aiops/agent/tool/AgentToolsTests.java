@@ -31,7 +31,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Testcontainers
 @SpringBootTest(properties = {"aiops.console.password=test-password", "aiops.webhook.token=test-token",
         "aiops.aws.ecs.cluster=prod", "aiops.aws.ecs.service=was", "aiops.aws.asg.names=asg-a, asg-b",
-        "aiops.aws.target-group-arn=arn:tg", "aiops.aws.rebootable-instance-ids=i-ok"})
+        "aiops.aws.target-group-arn=arn:tg", "aiops.aws.rebootable-instance-ids=i-ok",
+        "AIOPS_ECS_MAX_COUNT=5"})
 class AgentToolsTests {
 
     @Container
@@ -69,6 +70,11 @@ class AgentToolsTests {
         assertThat(props.aws().rebootableInstanceIds()).containsExactly("i-ok");
         assertThat(props.region()).isEqualTo("ap-northeast-2");
         assertThat(props.logs().collection()).isEqualTo("app_logs");
+    }
+
+    @Test
+    void ecsMaxCountComesFromEnvironmentVariable() {
+        assertThat(props.aws().ecs().maxCount()).isEqualTo(5);
     }
 
     @Test

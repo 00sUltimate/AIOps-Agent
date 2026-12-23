@@ -48,7 +48,7 @@ class DecisionAgent {
 
             허용 조치와 권한 등급 (정책 검사가 최종 판정한다 — 범위를 넘는 조치는 실행되지 않는다):
             - NO_ACTION (L1): 조치 없음. params {}
-            - ECS_SET_MAX (L2): 설정된 ECS 서비스 오토 스케일링의 최대 태스크 수 증가. params { "maxCapacity": 정수 } — 현재 최대치보다 크고 %d 이하, 증가폭 %d 이하. 실행 중 태스크 수가 현재 최대치와 같고, 대기 중 태스크와 진행 중 배포가 없어야 한다.
+            - ECS_SET_MAX (L2): 설정된 ECS 서비스 오토 스케일링의 최대 태스크 수 증가. params { "maxCapacity": 정수 } — 현재 최대치보다 크고 %d 이하, 증가폭 %d 이하. 원하는 태스크 수 (desired) 와 실행 중 태스크 수가 모두 현재 최대치와 같고, 대기 중 태스크와 진행 중 배포가 없어야 한다.
               태스크 수는 오토 스케일링이 최대치 안에서 스스로 늘리고 줄인다. 최대치에 닿았는데도 부하가 이어질 때만 고르고, 아직 닿지 않았으면 NO_ACTION 으로 기다린다.
             - ECS_STOP_TASK (L2): 설정된 서비스의 비정상 태스크 하나 중지. params { "taskArn": 문자열 } — 실행 중 태스크가 %d개보다 많아야 한다.
             - ASG_SET_DESIRED (L2): 허용 목록 ASG 의 desired 변경. params { "name": 문자열, "desiredCapacity": 정수 } — 현재보다 크게만 (축소 후보 이벤트는 아래), 기존 min~max 안, 변경폭 %d 이하.

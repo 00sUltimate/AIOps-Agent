@@ -76,6 +76,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
    - 비율 지표는 점수에 상한이 있어, 직전 판단 때 이미 약 93% 이상이면 점수만으로는 억제 시간 안에 다시 판단하지 않는다.
    - 모드를 바꾸거나 (`DRY_RUN` → `AUTO`) 설정을 고쳐 재시작해도 이전 기록이 남아 있어, 같은 상황은 억제 시간만큼 판단하지 않는다.
    - 회복 (`resolved`) 은 기록하지 않으므로, 억제 시간 안에 회복했다가 비슷한 수준으로 재발해도 억제된다.
+   - 태스크가 최대치에 닿기 전에 온 첫 알림이 `NO_ACTION` 이나 `NOT_AT_MAX` 차단으로 끝나면, 그 뒤 오토 스케일링이 최대치까지 늘린 상태에서도 점수가 허용 폭 이상 오르지 않는 한 `rejudge-suppress-window` (기본 30분) 동안 재알림이 `UNCHANGED_SITUATION` 으로 억제된다. 그래서 지금은 최대치 조치 (`ECS_SET_MAX`) 가 필요한 시점에 판단이 돌지 않을 수 있다.
 3. 통과하면 `aiops_events` 에 `OPEN` 으로 저장하고 `IncidentHandler` 를 비동기로 한 번 부른다. 대상당 `OPEN` 이벤트는 부분 유니크 인덱스로 하나만 둔다 (기동 시 생성).
 4. 판단이 끝나면 (처리 중 예외가 나도) 이벤트를 `CLOSED` 로 닫는다.
 
@@ -121,12 +122,16 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
    LLM 으로 나가는 내용과 저장하는 `transcript` 는 비밀 가림 (`password` · `secret` · `token` · `api key` · `authorization` 값, `Bearer …`, `AKIA…`, URI 의 `user:pass@`) 을 거친다.
 3. 정책 검사 (AI 출력보다 우선): `NO_ACTION` L1 · `ECS_SET_MAX` · `ECS_STOP_TASK` · `ASG_SET_DESIRED` · `EC2_REBOOT` L2 · `PROPOSE_CHANGE` L3 (`PENDING_APPROVAL`) · 그 밖 L4 (`UNKNOWN_ACTION`).
    위반 코드: `LOW_CONFIDENCE` · `TARGET_NOT_CONFIGURED` · `NOT_SCALE_OUT` · `SCALE_IN_NOT_ALLOWED` · `NOT_SCALE_IN` · `SCALE_IN_RULES_NOT_MET` · `EVENT_CLOSED` · `OUT_OF_RANGE` · `STEP_TOO_LARGE` · `DEPLOYMENT_IN_PROGRESS` · `NOT_AT_MAX` · `TASKS_PENDING` · `TOO_FEW_RUNNING_TASKS` · `TASK_NOT_IN_SERVICE` · `ASG_NOT_ALLOWED` · `INSTANCE_NOT_ALLOWED` · `STATE_UNAVAILABLE` (상태 조회 실패 — 막는다).
-   `ECS_SET_MAX` 는 태스크 수를 직접 바꾸지 않고 ECS 서비스 오토 스케일링의 최대치만 올린다 (최소치는 그대로). 새 최대치가 현재 최대치보다 크고 `max-count` 이하 · 증가폭 `max-step` 이하이며, 실행 중 태스크 수가 현재 최대치와 같고 (`NOT_AT_MAX`) 대기 중 태스크 (`TASKS_PENDING`) 와 진행 중 배포가 없을 때만 통과한다. 오토 스케일링 대상으로 등록돼 있지 않으면 `STATE_UNAVAILABLE` 다. 올린 최대치를 코어가 다시 내리지는 않는다.
+   `ECS_SET_MAX` 는 태스크 수를 직접 바꾸지 않고 ECS 서비스 오토 스케일링의 최대치만 올린다 (최소치는 그대로). 새 최대치가 현재 최대치보다 크고 `max-count` 이하 · 증가폭 `max-step` 이하이며, 원하는 태스크 수 (desired) 와 실행 중 태스크 수가 모두 현재 최대치와 같고 (아니면 `NOT_AT_MAX`) 대기 중 태스크 (`TASKS_PENDING`) 와 진행 중 배포가 없을 때만 통과한다. 오토 스케일링 대상으로 등록돼 있지 않으면 `STATE_UNAVAILABLE` 다. 올린 최대치를 코어가 다시 내리지는 않는다.
    `ECS_STOP_TASK` 는 실행 중 태스크가 `min-count` (1) 이하이면 `TOO_FEW_RUNNING_TASKS` 로 막는다.
    허용 목록 안이라도 다른 대상이 `asg` 로 가진 ASG 는 `ASG_NOT_ALLOWED` 다. `asg` 가 정해진 대상 (데이터 계층) 은 자기 ASG 만 조정한다. 허용 목록 ASG 의 구성원 재부팅에도 같은 규칙을 적용하고, 어긋나면 `INSTANCE_NOT_ALLOWED` 다 (고정 재부팅 목록에 함께 있어도). 과부하 이벤트에서 ASG 의 desired 를 줄이는 제안은 `SCALE_IN_NOT_ALLOWED` 다.
    축소 이벤트에서는 `NO_ACTION` 과 그 대상 ASG 의 1 → 0 만 허용하고 나머지 (늘리기 · 재부팅 · `PROPOSE_CHANGE` 등) 는 `NOT_SCALE_IN` 이다. 축소 제안이면 축소 규칙을 판단 직후와 실행 직전에 지금 값으로 다시 평가하고, 어긋나면 `SCALE_IN_RULES_NOT_MET` 다.
 4. 통과한 L2 는 `DRY_RUN` 모드면 `DRY_RUN` 으로 기록만, `AUTO` 모드면 판단 기록을 `IN_PROGRESS` 로 **저장한 뒤에만** 실행 직전 정책을 한 번 더 검사하고 AWS API (`RegisterScalableTarget` · `StopTask` · `SetDesiredCapacity` · `RebootInstances`) 를 부른다. 실패하면 2회 재시도 후 `EXECUTION_FAILED` (축소 이벤트는 재시도 없이 바로).
-5. 실행에 성공하면 `verify-delay` (공통 2분, WAS 는 대상 설정으로 8분 — 오토 스케일링과 스팟 호스트 · WAS 기동을 기다린다) 뒤 이벤트 규칙의 PromQL 을 다시 읽어 `verification` 을 채우고 `EXECUTED` 로 닫는다 (검증 조회가 실패해도 `EXECUTED`, 타임라인에 남긴다). 축소는 노드가 빠지면 축소 규칙의 지표가 사라지므로 대신 과부하 규칙이 임계 이내인지 확인한다.
+5. 실행에 성공하면 `verify-delay` (공통 2분, WAS 는 대상 설정으로 8분 — 오토 스케일링과 스팟 호스트 · WAS 기동을 기다린다) 뒤 이벤트 규칙의 PromQL 을 다시 읽어 `verification` 을 채우고 `EXECUTED` 로 닫는다 (검증 조회가 실패해도 `EXECUTED`, 타임라인에 남긴다). 축소는 노드가 빠지면 축소 규칙의 지표가 사라지므로 대신 과부하 규칙이 임계 이내인지 확인한다. 대상별 `verify-delay` 가 `active-decision-window` 이상이면 기동이 실패한다.
+
+WAS 조치 뒤 검증의 한계:
+- 검증하는 8분 동안 이벤트가 열려 있어, 그 사이 새로 넘은 규칙의 알림은 병합만 되고 다시 판단하지 않는다.
+- 검증 중에 프로세스가 죽으면 `IN_PROGRESS` 기록이 남아 감지 시각부터 `active-decision-window` (기본 15분) 동안 그 대상의 과부하 판단이 막힌다.
 
 ## ECR 배포 (CD)
 

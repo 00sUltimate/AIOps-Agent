@@ -87,6 +87,15 @@ class SecurityTests {
     }
 
     @Test
+    void startupFailsWhenTargetVerifyDelayReachesActiveDecisionWindow() {
+        assertThatThrownBy(() -> new SpringApplicationBuilder(AiopsAgentApplication.class)
+                .properties("server.port=0")
+                .run("--aiops.console.password=test-password", "--aiops.webhook.token=test-token",
+                        "--aiops.policy.targets[ecs:was-api].verify-delay=15m"))
+                .hasStackTraceContaining("verify-delay (PT15M) must be shorter than active-decision-window (PT15M)");
+    }
+
+    @Test
     void startupFailsWhenLlmRequestTimeoutIsNotPositive() {
         assertThatThrownBy(() -> new SpringApplicationBuilder(AiopsAgentApplication.class)
                 .properties("server.port=0")

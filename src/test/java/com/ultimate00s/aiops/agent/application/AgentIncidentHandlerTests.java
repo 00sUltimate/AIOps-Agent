@@ -227,6 +227,17 @@ class AgentIncidentHandlerTests {
     }
 
     @Test
+    void systemPromptPutsEachEcsLimitInItsOwnSentence() {
+        llm.submit(submit("NO_ACTION", "{}", 0.9));
+
+        handler().handle(openEvent());
+
+        // 설정: min-count 1, max-count 6, max-step 2
+        assertThat(llm.requests.get(0).get(0).content()).contains("현재 최대치보다 크고 6 이하, 증가폭 2 이하")
+                .contains("실행 중 태스크가 1개보다 많아야 한다");
+    }
+
+    @Test
     void dryRunDoesNotExecute() {
         IncidentEvent e = openEvent();
         llm.submit(submit("ECS_SET_MAX", "{\"maxCapacity\":4}", 0.82));

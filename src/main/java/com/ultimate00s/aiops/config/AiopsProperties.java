@@ -110,6 +110,7 @@ public record AiopsProperties(
         private static final double DEFAULT_REJUDGE_SCORE_MARGIN = 0.1;
 
         // 한 ASG 의 주인이 둘이면 어느 대상도 조정할 수 없으므로 기동을 거부한다.
+        // 검증이 활성 판단 창보다 길면 진행 중인 판단이 오래된 것으로 처리돼 겹쳐 판단하므로 기동을 거부한다.
         public Policy {
             rejudgeSuppressWindow = rejudgeSuppressWindow == null ? DEFAULT_REJUDGE_SUPPRESS_WINDOW
                     : rejudgeSuppressWindow;
@@ -118,6 +119,11 @@ public record AiopsProperties(
             for (Target t : targets == null ? List.<Target>of() : targets.values()) {
                 if (StringUtils.hasText(t.asg()) && !owned.add(t.asg())) {
                     throw new IllegalArgumentException("Duplicate ASG name in aiops.policy.targets: " + t.asg());
+                }
+                if (t.verifyDelay() != null && activeDecisionWindow != null
+                        && t.verifyDelay().compareTo(activeDecisionWindow) >= 0) {
+                    throw new IllegalArgumentException("aiops.policy.targets verify-delay (" + t.verifyDelay()
+                            + ") must be shorter than active-decision-window (" + activeDecisionWindow + ")");
                 }
             }
         }

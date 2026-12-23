@@ -131,19 +131,22 @@ class PolicyValidatorTests {
     }
 
     @Test
-    void setMaxNeedsRunningTasksExactlyAtCurrentMax() {
+    void setMaxNeedsDesiredAndRunningTasksExactlyAtCurrentMax() {
         cloud.scaling = new EcsScaling(1, 4);
         for (int running : new int[] {3, 5}) {
             cloud.ecs = new EcsService(4, running, 0, 1, false);
             assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 6)).violations()).containsExactly(NOT_AT_MAX);
         }
+        // 줄이는 중: 원하는 수가 이미 최대치 아래다.
+        cloud.ecs = new EcsService(3, 4, 0, 1, false);
+        assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 6)).violations()).containsExactly(NOT_AT_MAX);
         cloud.ecs = new EcsService(4, 4, 0, 1, false);
         assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 6)).passed()).isTrue();
     }
 
     @Test
     void setMaxRejectsPendingTasks() {
-        cloud.ecs = new EcsService(3, 2, 1, 1, false);
+        cloud.ecs = new EcsService(2, 2, 1, 1, false);
         assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 4)).violations()).containsExactly(TASKS_PENDING);
     }
 

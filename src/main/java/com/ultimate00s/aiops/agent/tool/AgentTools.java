@@ -5,6 +5,7 @@ import static org.springframework.data.mongodb.core.query.Criteria.where;
 import com.ultimate00s.aiops.agent.Redactor;
 import com.ultimate00s.aiops.agent.cloud.CloudGateway;
 import com.ultimate00s.aiops.agent.llm.ToolSpec;
+import com.ultimate00s.aiops.agent.policy.ActionType;
 import com.ultimate00s.aiops.config.AiopsProperties;
 import com.ultimate00s.aiops.decision.domain.Decision;
 import com.ultimate00s.aiops.decision.domain.DecisionRepository;
@@ -12,6 +13,7 @@ import com.ultimate00s.aiops.trigger.domain.MetricsClient;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -264,8 +266,8 @@ public class AgentTools {
             new ToolSpec(SUBMIT_DECISION, "최종 판단을 제출하고 대화를 끝낸다. 반드시 마지막에 한 번 호출한다.",
                     schema(Map.of(
                             "diagnosis", Map.of("type", "string", "enum", SubmittedDecision.DIAGNOSES),
-                            "action", Map.of("type", "string", "enum", List.of("NO_ACTION", "ECS_SET_MAX",
-                                    "ECS_STOP_TASK", "ASG_SET_DESIRED", "EC2_REBOOT", "PROPOSE_CHANGE")),
+                            "action", Map.of("type", "string", "enum", Arrays.stream(ActionType.values())
+                                    .map(ActionType::name).toList()),
                             "params", Map.of("type", "object", "description",
                                     "ECS_SET_MAX {maxCapacity} · ECS_STOP_TASK {taskArn} · ASG_SET_DESIRED "
                                             + "{name, desiredCapacity} · EC2_REBOOT {instanceId} · PROPOSE_CHANGE "

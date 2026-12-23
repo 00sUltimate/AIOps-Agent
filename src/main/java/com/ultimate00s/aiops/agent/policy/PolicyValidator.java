@@ -115,8 +115,8 @@ public class PolicyValidator {
         if (max - currentMax > ecs.maxStep()) {
             violations.add(STEP_TOO_LARGE);
         }
-        // 최대치에 닿지 않았거나 뜨는 중인 태스크가 있으면 오토 스케일링이 아직 일하는 중이다.
-        if (current.runningCount() != currentMax) {
+        // 최대치에 닿지 않았거나, 줄이려는 중이거나, 뜨는 중인 태스크가 있으면 오토 스케일링이 아직 일하는 중이다.
+        if (current.desiredCount() != currentMax || current.runningCount() != currentMax) {
             violations.add(NOT_AT_MAX);
         }
         if (current.pendingCount() > 0) {
