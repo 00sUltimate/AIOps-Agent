@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import com.ultimate00s.aiops.agent.AgentFakes;
 import com.ultimate00s.aiops.agent.AgentFakes.FakeCloud;
@@ -40,29 +41,43 @@ import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Status;
 import com.ultimate00s.aiops.trigger.domain.RuleResult;
 import com.ultimate00s.aiops.trigger.domain.Severity;
 import com.ultimate00s.aiops.trigger.domain.Unit;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.AdditionalAnswers;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mongodb.MongoDBContainer;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @Testcontainers
+@ExtendWith(OutputCaptureExtension.class)
 @SpringBootTest(properties = {"aiops.console.password=test-password", "aiops.webhook.token=test-token",
         "aiops.mode=AUTO", "aiops.policy.verify-delay=0s",
         "aiops.policy.targets[ecs\\:was-api].verify-delay=0s",
@@ -85,6 +100,7 @@ class AgentIncidentHandlerTests {
     @Autowired EventRepository events;
     @Autowired JsonMapper json;
     @Autowired Clock clock;
+    @Autowired WebApplicationContext context;
 
     FakeLlm llm;
     FakeCloud cloud;
@@ -376,7 +392,7 @@ class AgentIncidentHandlerTests {
         doAnswer(inv -> {
             change.run();
             return AdditionalAnswers.delegatesTo(decisions).answer(inv);
-        }).when(repo).insert(any());
+        }).when(repo).save(any());
         llm.submit(submit(action, params, 0.9));
         handler(p, repo).handle(event);
         Decision d = only();
@@ -507,13 +523,142 @@ class AgentIncidentHandlerTests {
     void insertFailureMeansNoExecution() {
         DecisionRepository failing = mock(DecisionRepository.class, AdditionalAnswers.delegatesTo(decisions));
         doThrow(new IllegalStateException("mongo down")).when(failing).insert(any());
+        doThrow(new IllegalStateException("mongo down")).when(failing).save(any());
         IncidentEvent e = openEvent();
         llm.submit(submit("ECS_SET_MAX", "{\"maxCapacity\":3}", 0.9));
 
         handler(props, failing).handle(e);
 
+        assertThat(llm.requests).isEmpty();
         assertThat(cloud.executions).isEmpty();
         assertThat(mongo.findAll(Decision.class)).isEmpty();
+        assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
+    }
+
+    @Test
+    void insertStoredButFailedDoesNotLeaveInProgress() {
+        DecisionRepository lossy = mock(DecisionRepository.class, AdditionalAnswers.delegatesTo(decisions));
+        doAnswer(inv -> {
+            decisions.insert(inv.getArgument(0));
+            throw new IllegalStateException("socket timeout");
+        }).when(lossy).insert(any());
+        IncidentEvent e = openEvent();
+
+        handler(props, lossy).handle(e);
+
+        assertThat(llm.requests).isEmpty();
+        assertDefaultPolicy(null); // AI 를 부르지 않았으므로 상한 · 재판단 억제에 세지 않는다
+        assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
+    }
+
+    @Test
+    void duplicateIdDoesNotOverwriteExistingRecord() {
+        Instant at = Instant.now();
+        seed(1, DecidedBy.AI, null, at);
+        String existing = only().id();
+        DecisionRepository repo = mock(DecisionRepository.class, AdditionalAnswers.delegatesTo(decisions));
+        doAnswer(inv -> existing).when(repo).nextId(any());
+
+        handler(props, repo).handle(openEvent());
+
+        assertThat(only().decidedBy()).isEqualTo(DecidedBy.AI);
+        assertThat(llm.requests).isEmpty();
+    }
+
+    @Test
+    void saveFailureBeforeExecutionMeansNoExecution() {
+        DecisionRepository failing = mock(DecisionRepository.class, AdditionalAnswers.delegatesTo(decisions));
+        doThrow(new IllegalStateException("mongo down")).doAnswer(AdditionalAnswers.delegatesTo(decisions))
+                .when(failing).save(any());
+        llm.submit(submit("ECS_SET_MAX", "{\"maxCapacity\":3}", 0.9));
+
+        handler(props, failing).handle(openEvent());
+
+        assertThat(cloud.executions).isEmpty();
+        assertThat(only().outcome()).isEqualTo(Outcome.NO_ACTION);
+        assertThat(only().aiError()).isEqualTo("ERROR");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "NO_ACTION | {} | NO_ACTION",
+            "ECS_SET_MAX | {\"maxCapacity\":5} | POLICY_BLOCKED",
+            "ECS_SET_MAX | {\"maxCapacity\":3} | EXECUTED"})
+    void decisionIsInProgressDuringAiCallAndSameRecordIsFinalized(String action, String params, Outcome outcome) {
+        Instant hourAgo = Instant.now().minus(Duration.ofHours(1));
+        List<String> ids = new ArrayList<>();
+        llm.onChat = () -> {
+            Decision d = only();
+            ids.add(d.id());
+            assertThat(d.outcome()).isEqualTo(Outcome.IN_PROGRESS);
+            assertThat(decisions.countAiAttemptsSince(hourAgo)).isZero();
+        };
+        llm.submit(submit(action, params, 0.9));
+
+        handler().handle(openEvent());
+
+        assertThat(ids).containsExactly(only().id());
+        assertThat(only().outcome()).isEqualTo(outcome);
+        assertThat(only().decisionTitle()).isEqualTo("ECS 태스크 2개 추가");
+        assertThat(decisions.countAiAttemptsSince(hourAgo)).isEqualTo(1);
+    }
+
+    @Test
+    void consoleApiServesDecisionDuringAiCall() {
+        MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
+        List<String> bodies = new ArrayList<>();
+        llm.onChat = () -> {
+            try {
+                for (String path : List.of("", "/" + only().id())) {
+                    bodies.add(mvc.perform(get("/api/v1/aiops/decisions" + path)).andReturn().getResponse()
+                            .getContentAsString(StandardCharsets.UTF_8));
+                }
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+        llm.submit(submit("NO_ACTION", "{}", 0.9));
+
+        handler().handle(openEvent());
+
+        assertThat(bodies).hasSize(2);
+        assertThat(json.readTree(bodies.get(0)).at("/items/0/outcome").asString()).isEqualTo("IN_PROGRESS");
+        // detail.js 가 null 검사 없이 읽는 필드
+        JsonNode detail = json.readTree(bodies.get(1));
+        assertThat(detail.at("/outcome").asString()).isEqualTo("IN_PROGRESS");
+        for (String field : List.of("/policy/violations", "/evidence/metrics", "/options", "/verification", "/timeline",
+                "/transcript")) {
+            assertThat(detail.at(field).isArray()).as(field).isTrue();
+        }
+    }
+
+    @Test
+    void recentDecisionsToolHidesOwnRecordButShowsExecutingOne() {
+        Instant at = Instant.now().minusSeconds(60);
+        String executing = decisions.nextId(at);
+        decisions.insert(new Decision(executing, null, at, "t", WAS, "ECS / WAS", "r", "d", "r", "s",
+                Outcome.IN_PROGRESS, Mode.AUTO, DecidedBy.AI, 1L, null, null, null, null, null, null, null, null,
+                null));
+        // 자기 기록이 더 최신이라, 뺀 뒤에 limit 을 적용해야 실행 중인 기록이 나온다.
+        llm.call("list_recent_decisions", "{\"limit\":1}").submit(submit("NO_ACTION", "{}", 0.9));
+
+        handler().handle(openEvent());
+
+        JsonNode result = json.readTree(llm.requests.get(1).getLast().content());
+        assertThat(result.size()).isEqualTo(1);
+        assertThat(result.at("/0/id").asString()).isEqualTo(executing);
+        assertThat(result.at("/0/outcome").asString()).isEqualTo("IN_PROGRESS");
+    }
+
+    @Test
+    void unexpectedErrorDuringAiCallFallsBackToDefaultPolicy() {
+        DecisionAgent agent = mock(DecisionAgent.class);
+        doThrow(new IllegalStateException("unexpected")).when(agent).run(any());
+        IncidentEvent e = openEvent();
+        new AgentIncidentHandler(props, agent, new PolicyValidator(props, cloud, new ThresholdEvaluator(metrics)),
+                cloud, metrics, decisions, events, clock).handle(e);
+        assertDefaultPolicy("ERROR");
+        assertThat(only().decisionTitle()).isEqualTo("조치 없음 (기본 정책)");
         assertThat(event(e.id()).status()).isEqualTo(Status.CLOSED);
     }
 
@@ -560,6 +705,19 @@ class AgentIncidentHandlerTests {
     }
 
     @Test
+    void llmHttpErrorRecordsStatusAndMaskedBodyHead(CapturedOutput output) {
+        String body = "{\"error\":\"잘못된 tool_choice\",\"api_key\":\"abc123\",\"got\":\"sk-live-SECRETKEY\"}" + "x".repeat(2000);
+        llm.respond(HttpClientErrorException.create(HttpStatus.BAD_REQUEST, "Bad Request", new HttpHeaders(),
+                body.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8));
+        handler().handle(openEvent());
+        assertDefaultPolicy("ERROR");
+        assertThat(only().reasonSummary()).startsWith("LLM 호출 실패: BadRequest (HTTP 400) ")
+                .contains("잘못된 tool_choice").doesNotContain("abc123").doesNotContain("SECRETKEY")
+                .hasSizeLessThan(DecisionAgent.ERROR_BODY_MAX + 60);
+        assertThat(output).contains("BadRequest (HTTP 400)").doesNotContain("abc123").doesNotContain("SECRETKEY");
+    }
+
+    @Test
     void turnLimitFallsBackToTimeout() {
         IncidentEvent e = openEvent();
         Llm l = props.llm();
@@ -602,11 +760,15 @@ class AgentIncidentHandlerTests {
     @Test
     void textOnlyReplyGetsNudgedOnce() {
         IncidentEvent e = openEvent();
-        llm.respond(new ChatResponse("먼저 생각해 보겠습니다", List.of())).submit(submit("NO_ACTION", "{}", 0.9));
+        JsonNode reasoning = json.readTree("{\"type\":\"reasoning\",\"encrypted_content\":\"ENCRYPTED\"}");
+        llm.respond(new ChatResponse("먼저 생각해 보겠습니다", List.of(), List.of(reasoning))).submit(submit("NO_ACTION", "{}", 0.9));
         handler().handle(e);
         assertThat(llm.requests).hasSize(2);
         assertThat(llm.requests.get(1).getLast().role()).isEqualTo("user");
         assertThat(llm.requests.get(1).getLast().content()).isEqualTo(DecisionAgent.NUDGE);
+        // 직전 출력은 원본대로 되돌려 보내되 판단 기록에는 남기지 않는다.
+        assertThat(llm.requests.get(1).get(2).outputItems()).containsExactly(reasoning);
+        assertThat(only().toString()).doesNotContain("ENCRYPTED");
         assertThat(only().outcome()).isEqualTo(Outcome.NO_ACTION);
     }
 
@@ -614,7 +776,7 @@ class AgentIncidentHandlerTests {
     void submitWinsOverOtherToolsInSameTurn() {
         IncidentEvent e = openEvent();
         llm.respond(new ChatResponse(null, List.of(new ToolCall("a", "describe_ecs_service", "{}"),
-                new ToolCall("b", "submit_decision", submit("NO_ACTION", "{}", 0.9)))));
+                new ToolCall("b", "submit_decision", submit("NO_ACTION", "{}", 0.9))), null));
         handler().handle(e);
         assertThat(llm.requests).hasSize(1);
         assertThat(cloud.ecsDescribes).isZero();
@@ -683,8 +845,9 @@ class AgentIncidentHandlerTests {
         // 실행이 실패한 뒤 EXECUTION_FAILED 저장이 한 번 터지면 executeWithRetry 밖에서 예외가 난다 (EXECUTING 단계).
         cloud.executeFailure = new IllegalStateException("ThrottlingException");
         DecisionRepository flaky = mock(DecisionRepository.class, AdditionalAnswers.delegatesTo(decisions));
-        doThrow(new IllegalStateException("mongo blip")).doAnswer(AdditionalAnswers.delegatesTo(decisions))
-                .when(flaky).save(any());
+        // 첫 save 는 실행 직전 저장이다 — 그다음 저장이 터진다.
+        doAnswer(AdditionalAnswers.delegatesTo(decisions)).doThrow(new IllegalStateException("mongo blip"))
+                .doAnswer(AdditionalAnswers.delegatesTo(decisions)).when(flaky).save(any());
         IncidentEvent e = openEvent();
         llm.submit(submit("ECS_SET_MAX", "{\"maxCapacity\":3}", 0.9));
 
@@ -738,8 +901,9 @@ class AgentIncidentHandlerTests {
     @Test
     void saveFailureAfterExecutionDoesNotLeaveInProgress() {
         DecisionRepository flaky = mock(DecisionRepository.class, AdditionalAnswers.delegatesTo(decisions));
-        doThrow(new IllegalStateException("mongo blip")).doAnswer(AdditionalAnswers.delegatesTo(decisions))
-                .when(flaky).save(any());
+        // 첫 save 는 실행 직전 저장이다 — 그다음 저장이 터진다.
+        doAnswer(AdditionalAnswers.delegatesTo(decisions)).doThrow(new IllegalStateException("mongo blip"))
+                .doAnswer(AdditionalAnswers.delegatesTo(decisions)).when(flaky).save(any());
         IncidentEvent e = openEvent();
         llm.submit(submit("ECS_SET_MAX", "{\"maxCapacity\":3}", 0.9));
 

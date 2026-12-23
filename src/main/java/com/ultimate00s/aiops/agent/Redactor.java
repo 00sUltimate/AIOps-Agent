@@ -18,9 +18,10 @@ public final class Redactor {
             + "(?:[_.-][A-Za-z0-9]+)*(?![A-Za-z0-9])";
     private static final Pattern SCHEME = Pattern.compile("(?i)\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]+");
     // 값: 로그 문자열 안의 이스케이프된 JSON 문자열 \"..\" · JSON 문자열 ".." (이스케이프 건너뜀) · 따옴표 없는 값.
+    // 소유 한정자 (*+) 여야 긴 값에서 재귀로 스택이 넘치지 않는다.
     // 닫는 따옴표가 없으면 (잘린 값) 문자열 끝까지 가린다.
     private static final Pattern KEYED = Pattern.compile("(?i)(" + KEY + "(?:\\\\?\")?\\s*[:=]\\s*)"
-            + "(\\\\\"(?:(?!\\\\\").)*(?:\\\\\"|$)|\"(?:\\\\.|[^\"\\\\])*(?:\"|$)|[^\\s\"\\\\,;&}\\]]+)",
+            + "(\\\\\"(?:(?!\\\\\").)*+(?:\\\\\"|$)|\"(?:\\\\.|[^\"\\\\])*+(?:\"|$)|[^\\s\"\\\\,;&}\\]]+)",
             Pattern.DOTALL);
     private static final Pattern AWS_ACCESS_KEY = Pattern.compile("\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b");
     private static final Pattern URI_USERINFO = Pattern.compile("(://[^/\\s:@]+:)[^@\\s/]+@");

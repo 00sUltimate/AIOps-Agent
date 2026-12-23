@@ -181,10 +181,18 @@ class AlertWebhookTests {
 
     @Test
     void lowScoreMakesNoEvent() throws Exception {
-        set("p95_high", 0.9); // 0.125 < 1.0, critical 규칙은 공백
+        set("p95_high", 0.59); // 0.97 < 1.0, critical 규칙은 공백
         fire(WAS).andExpect(status().isAccepted());
         assertThat(events()).isEmpty();
         assertThat(handler.handled).isEmpty();
+    }
+
+    @Test
+    void p95AtTwiceThresholdAlonePasses() throws Exception {
+        set("p95_high", 0.61); // 1.03 ≥ 1.0
+        fire(WAS).andExpect(status().isAccepted());
+        assertThat(events()).singleElement().extracting(IncidentEvent::title).isEqualTo("WAS 응답 지연 상승");
+        assertThat(handler.handled).hasSize(1);
     }
 
     // 수집 설정의 WAS job 은 was 이고 application 라벨은 붙지 않는다.
@@ -343,7 +351,7 @@ class AlertWebhookTests {
         assertThat(handler.handled).hasSize(judgements);
     }
 
-    // 직전 판단은 p95 4.0초 (기여 4.0) · 5xx 2.2% (0.1). 재알림은 p95 가 회복돼 합산 점수로는 언제나 나아졌다.
+    // 직전 판단은 p95 4.0초 (기여 12.3) · 5xx 2.2% (0.1). 재알림은 p95 가 회복돼 합산 점수로는 언제나 나아졌다.
     @ParameterizedTest
     @CsvSource({"0.098, 2", "0.025, 1"}) // 5xx 기여 3.9 · 0.25 (허용 폭 안)
     void worsenedRuleIsJudgedAgainEvenWhenOtherRuleRecovers(double error5xx, int judgements) throws Exception {

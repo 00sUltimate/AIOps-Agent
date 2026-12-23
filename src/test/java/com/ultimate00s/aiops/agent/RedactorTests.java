@@ -69,6 +69,15 @@ class RedactorTests {
     }
 
     @Test
+    void masksVeryLongQuotedValues() {
+        String value = "x".repeat(50_000);
+        assertThat(r("{\"password\":\"" + value + "\",\"a\":1}")).isEqualTo("{\"password\":\"***\",\"a\":1}");
+        // 로그 문자열 안의 이스케이프된 JSON
+        assertThat(r("{\\\"password\\\":\\\"" + value + "\\\",\\\"a\\\":1}"))
+                .isEqualTo("{\\\"password\\\":\\\"***\\\",\\\"a\\\":1}");
+    }
+
+    @Test
     void leavesOrdinaryTextAndNull() {
         assertThat(r("CPU 89% · p95 1.8 s")).isEqualTo("CPU 89% · p95 1.8 s");
         assertThat(r(null)).isNull();

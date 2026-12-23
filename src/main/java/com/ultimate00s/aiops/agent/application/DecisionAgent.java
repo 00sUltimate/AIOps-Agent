@@ -22,6 +22,7 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 멀티턴 tool-calling 루프. submit_decision 이 오면 끝나고, 실패는 aiError 로 돌려준다 (예외로 새지 않는다). */
@@ -31,6 +32,7 @@ class DecisionAgent {
     static final String TIMEOUT = "TIMEOUT";
     static final String ERROR = "ERROR";
     static final String INVALID_OUTPUT = "INVALID_OUTPUT";
+    static final int ERROR_BODY_MAX = 500;
 
     static final String NUDGE = "도구를 호출하거나 submit_decision 으로 판단을 제출해 끝내라.";
 
@@ -95,10 +97,12 @@ class DecisionAgent {
                 log.warn("LLM 요청 타임아웃: eventId={}", event.id());
                 return fail(TIMEOUT, "LLM 요청 타임아웃", transcript);
             } catch (RuntimeException e) {
-                log.warn("LLM 호출 실패: eventId={}", event.id(), e);
-                return fail(ERROR, "LLM 호출 실패: " + e.getClass().getSimpleName(), transcript);
+                // 예외 메시지에 API 키가 섞일 수 있어 (헤더 오류 · 되돌아온 본문) 예외 객체는 찍지 않는다.
+                String reason = describe(e);
+                log.warn("LLM 호출 실패: eventId={}, reason={}", event.id(), reason);
+                return fail(ERROR, "LLM 호출 실패: " + reason, transcript);
             }
-            add(messages, transcript, ChatMessage.assistant(res.content(), res.toolCalls()));
+            add(messages, transcript, ChatMessage.assistant(res));
             // 다른 도구와 섞여 와도 submit_decision 을 우선한다.
             Optional<ToolCall> submit = res.toolCalls().stream()
                     .filter(c -> AgentTools.SUBMIT_DECISION.equals(c.name())).findFirst();
@@ -123,6 +127,18 @@ class DecisionAgent {
         return fail(TIMEOUT, "최대 턴 (" + props.llm().maxTurns() + ") 안에 판단을 제출하지 않음", transcript);
     }
 
+    /** HTTP 상태 오류면 게이트웨이의 거부 사유를 덧붙인다 — 운영자는 콘솔만 볼 수 있다. */
+    private String describe(RuntimeException e) {
+        String name = e.getClass().getSimpleName();
+        if (!(e instanceof RestClientResponseException http)) {
+            return name;
+        }
+        // 게이트웨이가 키를 그대로 되돌려줄 수 있어 먼저 지우고, 잘린 비밀이 남지 않게 가린 뒤에 자른다.
+        String body = Redactor.redact(http.getResponseBodyAsString().replace(props.llm().apiKey(), Redactor.MASK));
+        return "%s (HTTP %d) %s".formatted(name, http.getStatusCode().value(),
+                body.length() > ERROR_BODY_MAX ? body.substring(0, ERROR_BODY_MAX) + "…" : body).strip();
+    }
+
     private static Run fail(String aiError, String detail, List<Message> transcript) {
         return new Run(null, aiError, detail, List.copyOf(transcript));
     }
@@ -131,10 +147,10 @@ class DecisionAgent {
         add(messages, transcript, m, null);
     }
 
-    // 나가는 내용과 저장하는 transcript 는 모두 가림을 거친다.
+    // 나가는 내용과 저장하는 transcript 는 모두 가림을 거친다. 모델이 만든 outputItems 만 원본대로 되돌려 보내고 저장하지 않는다.
     private static void add(List<ChatMessage> messages, List<Message> transcript, ChatMessage m, String toolName) {
         String content = Redactor.redact(m.content());
-        messages.add(new ChatMessage(m.role(), content, m.toolCalls(), m.toolCallId()));
+        messages.add(new ChatMessage(m.role(), content, m.toolCalls(), m.toolCallId(), m.outputItems()));
         if (m.toolCalls().isEmpty()) {
             transcript.add(new Message(m.role(), content, toolName, null));
             return;

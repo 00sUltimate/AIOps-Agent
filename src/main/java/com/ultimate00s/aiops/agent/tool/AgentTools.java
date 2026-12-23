@@ -9,6 +9,7 @@ import com.ultimate00s.aiops.agent.policy.ActionType;
 import com.ultimate00s.aiops.config.AiopsProperties;
 import com.ultimate00s.aiops.decision.domain.Decision;
 import com.ultimate00s.aiops.decision.domain.DecisionRepository;
+import com.ultimate00s.aiops.decision.domain.Outcome;
 import com.ultimate00s.aiops.trigger.domain.MetricsClient;
 import java.time.Clock;
 import java.time.Duration;
@@ -47,6 +48,8 @@ public class AgentTools {
 
     private static final Logger log = LoggerFactory.getLogger(AgentTools.class);
     private static final Duration STEP = Duration.ofSeconds(60);
+    // shortcut: 최근 기록에 AI 판단 중인 것이 20건을 넘게 섞이면 limit 보다 적게 돌려준다, 그런 양이 보이면 조회 조건으로 거른다
+    private static final int PENDING_AI_SPARE = 20;
 
     private final AiopsProperties props;
     private final MetricsClient metrics;
@@ -184,10 +187,13 @@ public class AgentTools {
     }
 
     private String listRecentDecisions(JsonNode args) {
-        Integer limit = optionalInt(args, "limit", 1, 10);
+        Integer requested = optionalInt(args, "limit", 1, 10);
+        int limit = requested == null ? 5 : requested;
         List<Decision> items = decisions.search(new DecisionRepository.Search(Instant.EPOCH, null, null, null, null,
-                1, limit == null ? 5 : limit)).items();
-        return write(items.stream().map(d -> {
+                1, limit + PENDING_AI_SPARE)).items();
+        // AI 가 판단 중인 기록 (자기 자신 포함) 을 조치가 진행 중인 것으로 읽지 않게 뺀다.
+        return write(items.stream().filter(d -> d.outcome() != Outcome.IN_PROGRESS || d.decidedBy() != null)
+                .limit(limit).map(d -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", d.id());
             m.put("decidedAt", d.decidedAt().toString());

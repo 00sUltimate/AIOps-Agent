@@ -321,7 +321,7 @@ function render(d) {
   const l = h("div", "crumb-l");
   l.append(h("a", null, "‹  판단 내역", { href: "index.html" }), h("span", "sep", "/"), h("span", "mono", d.id));
   const r = h("div", "crumb-r");
-  r.append(h("span", "fresh", `마지막 갱신 ${now()}${live ? " · 30초마다 자동 갱신" : ""}`), h("span", "at", `${at.date} ${at.time} KST`));
+  r.append(h("span", "fresh", `마지막 갱신 ${now()}${live ? " · 1초마다 자동 갱신" : ""}`), h("span", "at", `${at.date} ${at.time} KST`));
   crumb.append(l, r);
 
   const tb = h("div", "title-block");
