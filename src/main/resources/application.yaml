@@ -55,7 +55,9 @@ aiops:
       # 비율은 1 을 넘지 못해 warning 점수로는 통과할 수 없으므로 임계 초과만으로 통과하는 critical 을 쓴다.
       # 노드가 둘이면 가장 바쁜 노드를 본다 (max by instance).
       # scale-in-rules: 모든 규칙에 값이 있고 모두 임계 미만일 때만 2번째 노드를 줄인다 (weight · severity 는 쓰지 않는다).
-      # 임계는 부하 측정 전의 임시값이다. 합은 두 노드가 모두 수집될 때만 값이 있고, 복제 지연은 복제본이 붙어 있을 때만 값이 있다.
+      # 임계는 부하 측정 전의 임시값이다. 합은 두 노드가 모두 수집될 때만 값이 있다.
+      # 복제 지연은 Redis · MongoDB 는 복제본이 붙어 있을 때만 값이 있다. PostgreSQL 은 끊긴 복제본도 0 으로 보여 통과한다
+      # (비동기 복제본을 빼는 일이라 주 노드 데이터에는 영향이 없다).
       "[postgres:main]":
         resource: "PostgreSQL / PgBouncer"
         asg: ${AIOPS_POSTGRES_ASG_NAME:}

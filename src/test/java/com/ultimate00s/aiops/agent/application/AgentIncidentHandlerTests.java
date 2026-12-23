@@ -428,6 +428,17 @@ class AgentIncidentHandlerTests {
     }
 
     @Test
+    void failedScaleInIsNotRetried() {
+        cloud.executeFailure = new IllegalStateException("ThrottlingException");
+        llm.submit(submit("ASG_SET_DESIRED", TO_ZERO, 0.9));
+
+        handler(idleRedis()).handle(openScaleIn());
+
+        assertThat(cloud.executions).containsExactly("SetDesiredCapacity asg-unlisted 0");
+        assertThat(only().outcome()).isEqualTo(Outcome.EXECUTION_FAILED);
+    }
+
+    @Test
     void scaleInEventClosedByOverloadIsNotExecuted() {
         Decision d = handleWithChangeBeforeRecheck(idleRedis(), openScaleIn(), "ASG_SET_DESIRED", TO_ZERO,
                 () -> events.closeOpenScaleIn(REDIS, Instant.now()));

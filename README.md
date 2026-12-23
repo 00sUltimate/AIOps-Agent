@@ -67,7 +67,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 본문은 Alertmanager 웹훅 형식이고, 알림 라벨 `target` 이 `application.yaml` 의 `aiops.policy.targets` 키와 같은 `firing` 알림만 (`notify_only="true"` 라벨이 붙은 알림 전용 알림은 제외) 처리한다. `scale_in="true"` 라벨이 붙은 알림은 아래 "축소 이벤트" 로, 나머지는 과부하 이벤트로 다룬다. 처리에 성공하면 `202` (무시한 알림도 포함). Prometheus 조회 실패 등 처리 중 예외는 `5xx` 로 나가 Alertmanager 가 재시도한다.
 
 1. 대상의 규칙 PromQL 을 Prometheus 로 조회해 `score = Σ weight·max(0, (값−임계값)/임계값)` 를 계산한다. `score ≥ 1.0` 이거나 `critical` 규칙이 임계값을 넘으면 통과. 모든 지표가 비면 이벤트를 만들지 않는다.
-2. 억제 순서: `alert-only` 대상 → 점수 미달 → 같은 대상 · 같은 종류의 `OPEN` 이벤트 (병합) → 활성 판단 (`IN_PROGRESS` · `PENDING_APPROVAL` 이 `active-decision-window` 안, `SUPPRESSED`/`ACTIVE_DECISION`) → 쿨다운 (`EXECUTED` 판단이 `cooldown` 안, `SUPPRESSED`/`COOLDOWN`) → 조치 없이 끝난 판단 (`SUPPRESSED`/`UNCHANGED_SITUATION`).
+2. 억제 순서: `alert-only` 대상 → 점수 미달 → 같은 대상 · 같은 종류의 `OPEN` 이벤트 (병합) → 활성 판단 (`IN_PROGRESS` · `PENDING_APPROVAL` 이 `active-decision-window` 안, `SUPPRESSED`/`ACTIVE_DECISION`) → 쿨다운 (`EXECUTED` 판단이 `cooldown` 안, `SUPPRESSED`/`COOLDOWN`) → 조치 없이 끝난 판단 (`SUPPRESSED`/`UNCHANGED_SITUATION`). 과부하 알림의 활성 판단 · 쿨다운은 축소 이벤트에서 나온 판단을 세지 않는다.
    마지막 것은 같은 대상의 직전 AI 판단이 `NO_ACTION` · `DRY_RUN` · `POLICY_BLOCKED` · `EXECUTION_FAILED` 이고, 그 기록의 `decidedAt` (판단이 끝난 시각이 아니라 이벤트를 감지한 시각) 이 `rejudge-suppress-window` (`aiops.policy`, 기본 30분, `0s` 면 끔) 안일 때다. LLM 을 부르지 않은 기본 정책 기록 (상한 도달 · 설정 없음) 과 조치 없이 끝난 다른 종류의 판단은 직전 판단으로 치지 않는다.
    그 판단 때보다 나빠졌으면 억제하지 않고 다시 판단한다. 나빠짐은 ① 그때 넘지 않았던 규칙이 넘었거나 ② 어느 한 규칙의 점수 몫 (`weight·max(0, (값−임계값)/임계값)`) 이나 ③ 합산 점수가 `기준 + rejudge-score-margin × max(1, 기준)` (`aiops.policy`, 기본 0.1 — 기준이 1 미만이면 +0.1, 1 이상이면 +10%) 을 넘은 것이다. 기준은 이벤트의 `judged` (판단을 시작할 때의 점수 · 넘은 규칙별 몫) 이고 병합으로 바뀌지 않는다. `judged` 가 없는 예전 이벤트는 저장된 `score` · `rules` 로 비교한다.
    억제된 알림은 `aiops_events` 에 `SUPPRESSED` 와 사유로 남고 LLM 을 부르지 않는다.
@@ -97,12 +97,18 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 | `redis:main` | 두 노드 CPU 합 40% · 복제 지연 10초 |
 | `mongodb:main` | 두 노드 CPU 합 40% · 복제 지연 30초 |
 
-**임계는 부하 측정 전의 임시값이다.** 합은 두 노드가 모두 수집될 때만, 복제 지연은 복제본이 붙어 있을 때만 값이 있다. 규칙의 `weight` · `severity` 는 형식상 필요하지만 축소 판정에 쓰지 않는다.
+**임계는 부하 측정 전의 임시값이다.** 합은 두 노드가 모두 수집될 때만 값이 있다. 복제 지연은 Redis · MongoDB 는 복제본이 붙어 있을 때만 값이 있지만, PostgreSQL 은 끊긴 복제본도 0 으로 보여 지연 규칙을 통과한다 (비동기 복제본을 빼는 일이라 주 노드 데이터에는 영향이 없다). 규칙의 `weight` · `severity` 는 형식상 필요하지만 축소 판정에 쓰지 않는다.
 
-- 과부하가 우선한다. 과부하 이벤트가 열려 있거나 활성 판단 · 쿨다운 중이면 축소 알림은 `SUPPRESSED` 로 남기고 버린다. 축소 이벤트가 열려 있을 때 과부하 알림이 통과하면 축소 이벤트를 닫고 과부하를 판단하며, 닫힌 축소 이벤트의 제안은 `EVENT_CLOSED` 로 막힌다.
+- 과부하가 우선한다. 과부하 이벤트가 열려 있거나 활성 판단 · 쿨다운 중이면 축소 알림은 `SUPPRESSED` 로 남기고 버린다. 축소 이벤트가 열려 있을 때 (판단 · 실행 · 검증 중) 과부하 알림이 통과하면 축소 이벤트를 닫고 과부하를 판단한다. 아직 실행하지 않은 축소 제안은 `EVENT_CLOSED` 로 막힌다.
+- 활성 판단 · 쿨다운이 종류를 가리지 않는 것은 축소 알림에만 그렇다. 과부하 알림은 과부하 판단에만 억제되므로, 축소가 진행 중이거나 막 끝났어도 노드를 다시 늘릴 수 있다.
 - 조치 없이 끝난 축소 판단 (`DRY_RUN` 포함) 뒤에는 `rejudge-suppress-window` 동안 축소를 다시 판단하지 않는다.
-- 활성 판단 · 쿨다운은 종류를 가리지 않는다. 축소를 실행한 직후의 과부하 알림도 `cooldown` 동안 억제된다.
+- 축소 조치는 코어가 재시도하지 않는다 (AWS SDK 의 자체 재시도는 아래 한계). 한 번 실패하면 `EXECUTION_FAILED` 로 끝나고, `rejudge-suppress-window` 가 지난 뒤의 알림에서 다시 판단한다.
 - 축소 판단도 `ai-calls-per-hour-limit` 을 함께 쓴다.
+
+축소 이벤트의 한계:
+- 실행 직전 재검사를 통과한 뒤 `SetDesiredCapacity` 호출이 끝나기 전에 과부하가 판단 · 실행까지 마치면, 늦게 도착한 축소가 노드를 다시 줄일 수 있다. 보통은 AWS 호출 한 번의 시간이지만, 응답이 없으면 AWS SDK 가 스스로 재시도해 (30초씩 3회) 최대 약 90초다. 이 재시도 사이에는 정책을 다시 검사하지 않는다. 이때 과부하 판단이 조치 없이 끝났다면 재판단 억제도 적용된다.
+- 축소 실행 · 검증 중에 프로세스가 죽으면 `IN_PROGRESS` 기록이 남아 축소 감지 시각부터 `active-decision-window` (기본 15분) 동안 그 대상의 축소를 판단하지 않는다 (과부하는 판단한다).
+- LLM 설정이 없거나 호출 상한에 도달하면 기본 정책 기록은 재판단 억제의 기준이 아니어서, 2번째 노드가 떠 있고 한가한 동안 재알림마다 축소 판단 기록 (`NO_ACTION`) 이 쌓인다.
 
 ## 에이전트 코어 (`agent` 패키지)
 
@@ -116,7 +122,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
    위반 코드: `LOW_CONFIDENCE` · `TARGET_NOT_CONFIGURED` · `NOT_SCALE_OUT` · `SCALE_IN_NOT_ALLOWED` · `NOT_SCALE_IN` · `SCALE_IN_RULES_NOT_MET` · `EVENT_CLOSED` · `OUT_OF_RANGE` · `STEP_TOO_LARGE` · `DEPLOYMENT_IN_PROGRESS` · `TASK_NOT_IN_SERVICE` · `ASG_NOT_ALLOWED` · `INSTANCE_NOT_ALLOWED` · `STATE_UNAVAILABLE` (상태 조회 실패 — 막는다).
    허용 목록 안이라도 다른 대상이 `asg` 로 가진 ASG 는 `ASG_NOT_ALLOWED` 다. `asg` 가 정해진 대상 (데이터 계층) 은 자기 ASG 만 조정한다. 허용 목록 ASG 의 구성원 재부팅에도 같은 규칙을 적용하고, 어긋나면 `INSTANCE_NOT_ALLOWED` 다 (고정 재부팅 목록에 함께 있어도). 과부하 이벤트에서 ASG 의 desired 를 줄이는 제안은 `SCALE_IN_NOT_ALLOWED` 다.
    축소 이벤트에서는 `NO_ACTION` 과 그 대상 ASG 의 1 → 0 만 허용하고 나머지 (늘리기 · 재부팅 · `PROPOSE_CHANGE` 등) 는 `NOT_SCALE_IN` 이다. 축소 제안이면 축소 규칙을 판단 직후와 실행 직전에 지금 값으로 다시 평가하고, 어긋나면 `SCALE_IN_RULES_NOT_MET` 다.
-4. 통과한 L2 는 `DRY_RUN` 모드면 `DRY_RUN` 으로 기록만, `AUTO` 모드면 판단 기록을 `IN_PROGRESS` 로 **저장한 뒤에만** 실행 직전 정책을 한 번 더 검사하고 AWS API (`UpdateService` · `StopTask` · `SetDesiredCapacity` · `RebootInstances`) 를 부른다. 실패하면 2회 재시도 후 `EXECUTION_FAILED`.
+4. 통과한 L2 는 `DRY_RUN` 모드면 `DRY_RUN` 으로 기록만, `AUTO` 모드면 판단 기록을 `IN_PROGRESS` 로 **저장한 뒤에만** 실행 직전 정책을 한 번 더 검사하고 AWS API (`UpdateService` · `StopTask` · `SetDesiredCapacity` · `RebootInstances`) 를 부른다. 실패하면 2회 재시도 후 `EXECUTION_FAILED` (축소 이벤트는 재시도 없이 바로).
 5. 실행에 성공하면 `verify-delay` 뒤 이벤트 규칙의 PromQL 을 다시 읽어 `verification` 을 채우고 `EXECUTED` 로 닫는다 (검증 조회가 실패해도 `EXECUTED`, 타임라인에 남긴다). 축소는 노드가 빠지면 축소 규칙의 지표가 사라지므로 대신 과부하 규칙이 임계 이내인지 확인한다.
 
 ## ECR 배포 (CD)

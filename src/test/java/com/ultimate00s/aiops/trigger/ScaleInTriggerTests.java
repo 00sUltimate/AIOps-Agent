@@ -26,6 +26,8 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -110,12 +112,17 @@ class ScaleInTriggerTests {
 
     /** 마지막으로 넘긴 이벤트의 판단이 minutes 분 전에 이 결과로 끝난 상태를 만든다. */
     void judged(Outcome outcome, long minutes) {
+        eventRepository.close(recorded(outcome, minutes), Instant.now().minus(minutes, ChronoUnit.MINUTES));
+    }
+
+    /** 마지막으로 넘긴 이벤트의 판단 기록만 남기고 이벤트는 그대로 둔다. 이벤트 ID 를 돌려준다. */
+    String recorded(Outcome outcome, long minutes) {
         String eventId = handler.handled.getLast().id();
         Instant at = Instant.now().minus(minutes, ChronoUnit.MINUTES);
         decisions.insert(new Decision(decisions.nextId(at), eventId, at, "t", PG,
                 props.policy().targets().get(PG).resource(), "r", "d", "r", "s", outcome, Mode.AUTO, DecidedBy.AI, 1L,
                 null, null, null, null, null, null, null, null, null));
-        eventRepository.close(eventId, at);
+        return eventId;
     }
 
     @Test
@@ -213,6 +220,24 @@ class ScaleInTriggerTests {
     }
 
     @Test
+    void overloadIsKeptWhenCollidingScaleInEventClosesItself() throws Exception {
+        Instant now = Instant.now();
+        IncidentEvent rival = new IncidentEvent("EVT-RIVAL", PG, "r", "t", List.of(), 0, Status.OPEN, null, now, now,
+                null, null, Kind.SCALE_IN);
+        doAnswer(inv -> {
+            mongo.insert(rival);
+            try {
+                return inv.callRealMethod();
+            } finally {
+                eventRepository.close(rival.id(), now);
+            }
+        }).doCallRealMethod().when(eventRepository).insert(any());
+        fireOverload();
+        assertThat(handler.handled).singleElement().extracting(IncidentEvent::kind).isEqualTo(Kind.OVERLOAD);
+        assertThat(events(Kind.OVERLOAD)).singleElement().extracting(IncidentEvent::status).isEqualTo(Status.OPEN);
+    }
+
+    @Test
     void overloadIsHandledFirstWhenOneBodyHasBoth() throws Exception {
         overloaded();
         send(alert(PG, true), alert(PG, false));
@@ -234,6 +259,52 @@ class ScaleInTriggerTests {
         fireScaleIn();
         assertThat(events(Kind.SCALE_IN)).extracting(IncidentEvent::suppressReason)
                 .containsExactlyInAnyOrder(null, SuppressReason.UNCHANGED_SITUATION);
+    }
+
+    @Test
+    void overloadIsJudgedWhileScaleInDecisionIsInProgress() throws Exception {
+        fireScaleIn();
+        recorded(Outcome.IN_PROGRESS, 0);
+        fireOverload();
+        assertThat(events(Kind.SCALE_IN)).singleElement().extracting(IncidentEvent::status).isEqualTo(Status.CLOSED);
+        assertThat(handler.handled).extracting(IncidentEvent::kind).containsExactly(Kind.SCALE_IN, Kind.OVERLOAD);
+    }
+
+    @Test
+    void overloadIsJudgedDuringCooldownOfExecutedScaleIn() throws Exception {
+        fireScaleIn();
+        judged(Outcome.EXECUTED, 1);
+        fireOverload();
+        assertThat(handler.handled).extracting(IncidentEvent::kind).containsExactly(Kind.SCALE_IN, Kind.OVERLOAD);
+    }
+
+    // 축소 판단이 더 최근에 있어도 그 앞의 과부하 판단은 계속 과부하를 억제한다.
+    @ParameterizedTest
+    @CsvSource({"IN_PROGRESS, ACTIVE_DECISION", "PENDING_APPROVAL, ACTIVE_DECISION", "EXECUTED, COOLDOWN"})
+    void overloadDecisionStillSuppressesBothKinds(Outcome outcome, SuppressReason reason) throws Exception {
+        fireOverload();
+        judged(outcome, 2);
+        Instant now = Instant.now();
+        eventRepository.insert(new IncidentEvent("EVT-IN", PG, "r", "t", List.of(), 0, Status.CLOSED, null, now, now,
+                now, null, Kind.SCALE_IN));
+        decisions.insert(new Decision("DEC-IN", "EVT-IN", now, "t", PG, "r", "r", "d", "r", "s", outcome, Mode.AUTO,
+                DecidedBy.AI, 1L, null, null, null, null, null, null, null, null, null));
+        fireOverload();
+        fireScaleIn();
+        assertThat(handler.handled).hasSize(1);
+        assertThat(mongo.findAll(IncidentEvent.class).stream().filter(e -> e.status() == Status.SUPPRESSED))
+                .hasSize(2).extracting(IncidentEvent::suppressReason).containsOnly(reason);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"IN_PROGRESS, ACTIVE_DECISION", "EXECUTED, COOLDOWN"})
+    void scaleInDecisionStillSuppressesScaleIn(Outcome outcome, SuppressReason reason) throws Exception {
+        fireScaleIn();
+        judged(outcome, 1);
+        fireScaleIn();
+        assertThat(handler.handled).hasSize(1);
+        assertThat(events(Kind.SCALE_IN)).extracting(IncidentEvent::suppressReason)
+                .containsExactlyInAnyOrder(null, reason);
     }
 
     @Test

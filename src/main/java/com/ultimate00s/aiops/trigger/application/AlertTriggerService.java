@@ -39,6 +39,7 @@ public class AlertTriggerService {
     private static final Logger log = LoggerFactory.getLogger(AlertTriggerService.class);
     private static final Set<Outcome> UNACTED = Set.of(Outcome.NO_ACTION, Outcome.DRY_RUN, Outcome.POLICY_BLOCKED,
             Outcome.EXECUTION_FAILED);
+    private static final Set<Outcome> ACTIVE = Set.of(Outcome.IN_PROGRESS, Outcome.PENDING_APPROVAL);
     // shortcut: 억제 시간 (30분) 안에 판단 기록이 100건을 넘으면 직전 판단을 못 찾아 한 번 더 판단한다, 그런 양이 실제로 보이면 대상별 조회로 바꾼다
     private static final int RECENT_DECISIONS = 100;
 
@@ -122,11 +123,13 @@ public class AlertTriggerService {
                 log.info("동시 발화 — 진행 중 이벤트에 병합: target={}, kind={}", target, kind);
                 return;
             }
-            if (scaleIn || events.closeOpenScaleIn(target, now) == 0) {
+            if (scaleIn) {
                 log.warn("동시 발화 직후 병합할 같은 종류의 진행 중 이벤트가 없어 버림: target={}, kind={}", target, kind);
                 return;
             }
-            // 그 사이 끼어든 축소 이벤트를 닫고 다시 넣는다. 또 겹치면 예외가 5xx 로 나가 Alertmanager 가 재시도한다.
+            // 겹친 이벤트가 그새 스스로 닫혔어도 (닫은 개수 0) 과부하는 버리지 않고 다시 넣는다.
+            // 또 겹치면 예외가 5xx 로 나가 Alertmanager 가 재시도한다.
+            events.closeOpenScaleIn(target, now);
             events.insert(event);
         }
         if (reason != null) {
@@ -154,16 +157,26 @@ public class AlertTriggerService {
         if (kind == Kind.SCALE_IN && events.existsOpen(target)) {
             return SuppressReason.ACTIVE_DECISION;
         }
-        if (decisions.existsActiveSince(target, now.minus(props.policy().activeDecisionWindow()))) {
+        Instant activeSince = now.minus(props.policy().activeDecisionWindow());
+        if (decisions.existsActiveSince(target, activeSince)
+                && (kind == Kind.SCALE_IN || overloadDecidedSince(target, ACTIVE, activeSince))) {
             return SuppressReason.ACTIVE_DECISION;
         }
-        if (decisions.existsExecutedSince(target, now.minus(policy.cooldown()))) {
+        Instant cooldownSince = now.minus(policy.cooldown());
+        if (decisions.existsExecutedSince(target, cooldownSince)
+                && (kind == Kind.SCALE_IN || overloadDecidedSince(target, Set.of(Outcome.EXECUTED), cooldownSince))) {
             return SuppressReason.COOLDOWN;
         }
         if (unchangedSinceUnactedDecision(target, kind, policy, eval, now)) {
             return SuppressReason.UNCHANGED_SITUATION;
         }
         return null;
+    }
+
+    /** 과부하 알림은 축소 판단 때문에 억제하지 않는다 — 축소가 진행 중이거나 막 끝났어도 노드를 다시 늘릴 수 있어야 한다. */
+    private boolean overloadDecidedSince(String target, Set<Outcome> outcomes, Instant since) {
+        return decisions.search(new Search(since, outcomes, null, null, null, 1, RECENT_DECISIONS)).items().stream()
+                .anyMatch(d -> target.equals(d.target()) && eventKind(d) == Kind.OVERLOAD);
     }
 
     /** 억제 시간 안의 직전 AI 판단이 조치로 이어지지 않았고, 그때보다 나빠지지 않았는가. */
@@ -188,6 +201,7 @@ public class AlertTriggerService {
                 .isPresent();
     }
 
+    // 이벤트를 찾지 못한 기록은 과부하로 본다 (종류가 생기기 전의 동작).
     private Kind eventKind(Decision d) {
         return Optional.ofNullable(d.eventId()).flatMap(events::findById).map(IncidentEvent::kind)
                 .orElse(Kind.OVERLOAD);

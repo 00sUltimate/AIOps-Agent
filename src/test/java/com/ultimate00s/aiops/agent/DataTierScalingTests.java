@@ -275,6 +275,14 @@ class DataTierScalingTests {
                 .contains("role=\"" + role + "\"");
     }
 
+    // 한 노드의 수집이 끊기면 합이 작아 보이므로, 두 노드가 모두 보일 때만 값이 있어야 한다.
+    @ParameterizedTest
+    @CsvSource({"postgres:main, cpu_sum", "postgres:main, conn_sum", "redis:main, cpu_sum", "mongodb:main, cpu_sum"})
+    void scaleInSumRuleHasValueOnlyWithTwoNodes(String target, String rule) {
+        assertThat(props.policy().targets().get(target).scaleInRules().get(rule).promql())
+                .contains(" and count(").endsWith(" >= 2");
+    }
+
     @Test
     void valueBelowPolicyThresholdMakesNoEvent() throws Exception {
         fire("redis:main", "cpu_high", 0.70);

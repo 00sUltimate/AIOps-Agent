@@ -201,7 +201,8 @@ class AgentIncidentHandler implements IncidentHandler {
         }
         p.stage = Stage.EXECUTING;
         p.operation = type.operation();
-        String error = executeWithRetry(d, s, type);
+        // 재시도 사이에는 정책을 다시 검사하지 않는다 — 그새 과부하가 와도 줄이는 일이 없게 축소는 한 번만 시도한다.
+        String error = executeWithRetry(d, s, type, event.kind() == Kind.SCALE_IN ? 1 : 1 + EXECUTION_RETRIES);
         if (error != null) {
             d.execution = new Execution(d.resource, type.operation(), ExecutionStatus.FAILED, error);
             timeline(d, "조치 실패", type.operation() + " · " + error);
@@ -217,16 +218,16 @@ class AgentIncidentHandler implements IncidentHandler {
         saveFinal(d, p, Outcome.EXECUTED);
     }
 
-    private String executeWithRetry(Draft d, SubmittedDecision s, ActionType type) {
+    private String executeWithRetry(Draft d, SubmittedDecision s, ActionType type, int attempts) {
         RuntimeException last = null;
-        for (int attempt = 1; attempt <= 1 + EXECUTION_RETRIES; attempt++) {
+        for (int attempt = 1; attempt <= attempts; attempt++) {
             try {
                 perform(d, s, type);
                 return null;
             } catch (RuntimeException e) {
                 last = e;
                 log.warn("조치 실행 실패: decisionId={}, operation={}, attempt={}/{}", d.id, type.operation(), attempt,
-                        1 + EXECUTION_RETRIES, e);
+                        attempts, e);
             }
         }
         return Redactor.redact(last.getClass().getSimpleName() + ": " + last.getMessage());
