@@ -28,6 +28,13 @@ class AiopsPropertiesTests {
     }
 
     @Test
+    void omittedRejudgeSettingsUseDefaults() {
+        var policy = new AiopsProperties.Policy(20, 0.6, Duration.ofMinutes(15), null, null, Duration.ZERO, null);
+        assertThat(policy.rejudgeSuppressWindow()).isEqualTo(Duration.ofMinutes(30));
+        assertThat(policy.rejudgeScoreMargin()).isEqualTo(0.1);
+    }
+
+    @Test
     void negativeRejudgeSettingsAreRejected() {
         try (var factory = Validation.buildDefaultValidatorFactory()) {
             var validator = factory.getValidator();

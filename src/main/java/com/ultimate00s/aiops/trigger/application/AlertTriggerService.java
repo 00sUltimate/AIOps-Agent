@@ -1,6 +1,7 @@
 package com.ultimate00s.aiops.trigger.application;
 
 import com.ultimate00s.aiops.config.AiopsProperties;
+import com.ultimate00s.aiops.config.AiopsProperties.Rule;
 import com.ultimate00s.aiops.config.AiopsProperties.Target;
 import com.ultimate00s.aiops.decision.domain.Decision;
 import com.ultimate00s.aiops.decision.domain.Decision.DecidedBy;
@@ -11,14 +12,19 @@ import com.ultimate00s.aiops.decision.domain.Outcome;
 import com.ultimate00s.aiops.trigger.application.ThresholdEvaluator.Evaluation;
 import com.ultimate00s.aiops.trigger.domain.EventRepository;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent;
+import com.ultimate00s.aiops.trigger.domain.IncidentEvent.BreachedRule;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Judged;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Status;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent.SuppressReason;
 import com.ultimate00s.aiops.trigger.domain.IncidentHandler;
+import com.ultimate00s.aiops.trigger.domain.RuleResult;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
@@ -89,7 +95,7 @@ public class AlertTriggerService {
         SuppressReason reason = suppressReason(target, policy, eval, now);
         IncidentEvent event = new IncidentEvent(events.nextId(now), target, policy.resource(), eval.title(),
                 eval.results(), eval.score(), reason == null ? Status.OPEN : Status.SUPPRESSED, reason, now, now, null,
-                reason == null ? Judged.of(eval.score(), eval.results()) : null);
+                reason == null ? judged(eval.score(), eval.results(), policy.rules()) : null);
         try {
             events.insert(event);
         } catch (DuplicateKeyException e) {
@@ -137,6 +143,7 @@ public class AlertTriggerService {
     /** 억제 시간 안의 직전 AI 판단이 조치로 이어지지 않았고, 그때보다 나빠지지 않았는가. */
     private boolean unchangedSinceUnactedDecision(String target, Target policy, Evaluation eval, Instant now) {
         Instant since = now.minus(props.policy().rejudgeSuppressWindow());
+        Judged current = judged(eval.score(), eval.results(), policy.rules());
         return decisions.search(new Search(since, null, policy.resource(), null, null, 1, RECENT_DECISIONS))
                 .items().stream()
                 // LLM 을 부르지 않은 기본 정책 기록 (상한 도달 등) 은 상황을 판단한 적이 없으므로 기준이 되지 못한다.
@@ -145,15 +152,29 @@ public class AlertTriggerService {
                 .filter(d -> UNACTED.contains(d.outcome()))
                 .map(Decision::eventId)
                 .flatMap(events::findById)
-                .map(IncidentEvent::judgedOrStored)
-                .filter(judged -> !worsened(judged, eval))
+                // judged 필드가 생기기 전에 저장된 이벤트는 저장된 점수 · 규칙 값으로 대신한다.
+                .map(e -> e.judged() != null ? e.judged() : judged(e.score(), e.rules(), policy.rules()))
+                .filter(base -> !worsened(base, current))
                 .isPresent();
     }
 
-    private boolean worsened(Judged judged, Evaluation eval) {
+    private static Judged judged(double score, List<RuleResult> results, Map<String, Rule> rules) {
+        return new Judged(score, results.stream().filter(r -> r.breached() && rules.containsKey(r.name()))
+                .map(r -> new BreachedRule(r.name(),
+                        ThresholdEvaluator.contribution(r, rules.get(r.name()).weight())))
+                .toList());
+    }
+
+    /** 합산 점수가 올랐거나, 새로 넘은 규칙이 있거나, 이미 넘었던 규칙 하나가 더 나빠졌는가 (다른 규칙의 회복이 이를 가리지 않게 따로 본다). */
+    private boolean worsened(Judged base, Judged current) {
+        Map<String, Double> before = base.breachedRules().stream()
+                .collect(Collectors.toMap(BreachedRule::name, BreachedRule::score));
+        return exceedsMargin(base.score(), current.score()) || current.breachedRules().stream()
+                .anyMatch(r -> !before.containsKey(r.name()) || exceedsMargin(before.get(r.name()), r.score()));
+    }
+
+    private boolean exceedsMargin(double before, double after) {
         // 지표는 늘 흔들리므로 허용 폭을 넘는 상승만 악화로 본다. 임계 근처 (점수 1 미만) 는 배수가 쉽게 커져 절대 폭을 쓴다.
-        double margin = props.policy().rejudgeScoreMargin() * Math.max(1, judged.score());
-        return eval.score() > judged.score() + margin
-                || eval.results().stream().anyMatch(r -> r.breached() && !judged.breachedRules().contains(r.name()));
+        return after > before + props.policy().rejudgeScoreMargin() * Math.max(1, before);
     }
 }

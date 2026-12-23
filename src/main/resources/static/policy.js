@@ -73,6 +73,8 @@ async function load() {
     tile("AI 호출 상한", p.aiCallsPerHourLimit == null ? "—" : `${p.aiCallsPerHourLimit}회`, "1시간당 · 도달하면 기본 정책으로 판단"),
     tile("신뢰도 하한", fmtValue(p.minConfidence, "PERCENT"), "이보다 낮으면 정책 차단"),
     tile("활성 판단 창", durationIso(p.activeDecisionWindow), "이 안에 진행 중 · 승인 필요 판단이 있으면 새 이벤트 억제"),
+    tile("재판단 억제 시간", durationIso(p.rejudgeSuppressWindow), "조치 없이 끝난 판단 뒤 상황이 그대로면 새 이벤트 억제"),
+    tile("점수 허용 폭", fmtValue(p.rejudgeScoreMargin), "점수가 이보다 더 오르면 억제 중에도 다시 판단 · 기준 점수 1 이상이면 비율"),
     tile("검증 지연", durationIso(p.verifyDelay), "조치 성공 뒤 검증까지 기다리는 시간"),
   );
   const targets = Object.entries(p.targets ?? {});

@@ -50,7 +50,8 @@ import org.testcontainers.mongodb.MongoDBContainer;
 @Testcontainers
 @Import(TriggerFakes.class)
 @SpringBootTest(properties = {"aiops.console.password=test-password", "aiops.webhook.token=test-token",
-        "aiops.policy.rejudge-suppress-window=20m", // 기본값 (30m) 과 달라야 설정이 쓰이는지 보인다
+        // 기본값 (30m · 0.1) 과 달라야 설정이 쓰이는지 보인다
+        "aiops.policy.rejudge-suppress-window=20m", "aiops.policy.rejudge-score-margin=0.2",
         "aiops.policy.targets[redis\\:main].alert-only=true"})
 class AlertWebhookTests {
 
@@ -310,7 +311,7 @@ class AlertWebhookTests {
         set("cpu_high", 1.5);
         fire(WAS);
         judged(Outcome.NO_ACTION, minutesAgo(10));
-        set("cpu_high", 1.6);
+        set("cpu_high", 1.8);
         fire(WAS);
         assertThat(handler.handled).hasSize(2);
 
@@ -323,12 +324,12 @@ class AlertWebhookTests {
     // 경계 행의 값은 부동소수점으로도 정확히 허용 폭의 끝이 되는 값이다.
     @ParameterizedTest
     @CsvSource({
-            // 기준 1.14 (1 이상 — 상대 폭): 1.05배 · 정확히 1.1배 · 1.2배
-            "cpu_high, 1.5, 1.54, 1", "cpu_high, 1.5, 1.58, 1", "cpu_high, 1.5, 1.66, 2",
-            // 기준 2.0 (상대 폭): 2.1 · 2.2 (경계) · 2.3
-            "cpu_high, 2.1, 2.17, 1", "cpu_high, 2.1, 2.24, 1", "cpu_high, 2.1, 2.31, 2",
-            // 임계 근처, 기준 0.0125 (1 미만 — 절대 폭): 0.01875 · 0.12
-            "error_5xx, 0.02025, 0.020375, 1", "error_5xx, 0.02025, 0.0224, 2"})
+            // 기준 1.2 (1 이상 — 상대 폭): 1.15배 · 정확히 1.2배 · 1.3배
+            "cpu_high, 1.54, 1.666, 1", "cpu_high, 1.54, 1.708, 1", "cpu_high, 1.54, 1.792, 2",
+            // 기준 2.0 (상대 폭): 2.3 · 2.6
+            "cpu_high, 2.1, 2.31, 1", "cpu_high, 2.1, 2.52, 2",
+            // 임계 근처, 기준 0.0125 (1 미만 — 절대 폭): 0.01875 · 0.12 · 0.23
+            "error_5xx, 0.02025, 0.020375, 1", "error_5xx, 0.02025, 0.0224, 1", "error_5xx, 0.02025, 0.0246, 2"})
     void scoreRiseWithinMarginIsSuppressed(String rule, double before, double after, int judgements)
             throws Exception {
         set(rule, before);
@@ -337,6 +338,32 @@ class AlertWebhookTests {
         set(rule, after);
         fire(WAS);
         assertThat(handler.handled).hasSize(judgements);
+    }
+
+    // 직전 판단은 p95 4.0초 (기여 4.0) · 5xx 2.2% (0.1). 재알림은 p95 가 회복돼 합산 점수로는 언제나 나아졌다.
+    @ParameterizedTest
+    @CsvSource({"0.098, 2", "0.025, 1"}) // 5xx 기여 3.9 · 0.25 (허용 폭 안)
+    void worsenedRuleIsJudgedAgainEvenWhenOtherRuleRecovers(double error5xx, int judgements) throws Exception {
+        set("p95_high", 4.0);
+        set("error_5xx", 0.022);
+        fire(WAS);
+        judged(Outcome.NO_ACTION, minutesAgo(10));
+        set("p95_high", 0.3);
+        set("error_5xx", error5xx);
+        fire(WAS);
+        assertThat(handler.handled).hasSize(judgements);
+    }
+
+    @Test
+    void totalScoreRiseIsJudgedAgainEvenWhenEachRuleIsWithinMargin() throws Exception {
+        set("cpu_high", 0.77); // 기여 0.1
+        set("error_5xx", 0.022); // 0.1
+        fire(WAS);
+        judged(Outcome.NO_ACTION, minutesAgo(10));
+        set("cpu_high", 0.875); // 0.25
+        set("error_5xx", 0.025); // 0.25
+        fire(WAS);
+        assertThat(handler.handled).hasSize(2);
     }
 
     @Test
@@ -399,6 +426,17 @@ class AlertWebhookTests {
         judged(Outcome.NO_ACTION, minutesAgo(5), DecidedBy.DEFAULT_POLICY, "TIMEOUT");
         fire(WAS);
         assertThat(handler.handled).hasSize(2);
+        assertThat(suppressed()).hasSize(1);
+    }
+
+    @Test
+    void decisionWithoutAiCallDoesNotHideEarlierAiDecision() throws Exception {
+        set("cpu_high", 1.5);
+        fire(WAS);
+        judged(Outcome.NO_ACTION, minutesAgo(10));
+        judged(Outcome.NO_ACTION, minutesAgo(5), DecidedBy.DEFAULT_POLICY, null);
+        fire(WAS);
+        assertThat(handler.handled).hasSize(1);
         assertThat(suppressed()).hasSize(1);
     }
 
