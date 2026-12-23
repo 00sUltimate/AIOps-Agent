@@ -19,6 +19,7 @@ import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Status;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent.SuppressReason;
 import com.ultimate00s.aiops.trigger.domain.IncidentHandler;
 import com.ultimate00s.aiops.trigger.domain.RuleResult;
+import com.ultimate00s.aiops.trigger.domain.WasCapacity;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -48,16 +49,19 @@ public class AlertTriggerService {
     private final EventRepository events;
     private final DecisionRepository decisions;
     private final IncidentHandler handler;
+    private final WasCapacity wasCapacity;
     private final Executor incidentExecutor;
     private final Clock clock;
 
     AlertTriggerService(AiopsProperties props, ThresholdEvaluator evaluator, EventRepository events,
-            DecisionRepository decisions, IncidentHandler handler, Executor incidentExecutor, Clock clock) {
+            DecisionRepository decisions, IncidentHandler handler, WasCapacity wasCapacity, Executor incidentExecutor,
+            Clock clock) {
         this.props = props;
         this.evaluator = evaluator;
         this.events = events;
         this.decisions = decisions;
         this.handler = handler;
+        this.wasCapacity = wasCapacity;
         this.incidentExecutor = incidentExecutor;
         this.clock = clock;
     }
@@ -110,11 +114,14 @@ public class AlertTriggerService {
         if (!scaleIn && events.closeOpenScaleIn(target, now) > 0) {
             log.warn("과부하 발화 — 진행 중 축소 이벤트를 닫음: target={}", target);
         }
-        SuppressReason reason = suppressReason(target, kind, policy, eval, now);
+        // 억제 판정과 저장이 같은 값을 쓰도록 한 번만 읽는다.
+        Judged current = judged(eval.score(), eval.results(), policy.rulesFor(kind),
+                scaleIn ? null : wasCapacity.atMax(target));
+        SuppressReason reason = suppressReason(target, kind, policy, current, now);
         String title = scaleIn ? policy.resource() + " 저사용 (축소 후보)" : eval.title();
         IncidentEvent event = new IncidentEvent(events.nextId(now), target, policy.resource(), title,
                 eval.results(), eval.score(), reason == null ? Status.OPEN : Status.SUPPRESSED, reason, now, now, null,
-                reason == null ? judged(eval.score(), eval.results(), policy.rulesFor(kind)) : null, kind);
+                reason == null ? current : null, kind);
         try {
             events.insert(event);
         } catch (DuplicateKeyException e) {
@@ -152,7 +159,7 @@ public class AlertTriggerService {
         });
     }
 
-    private SuppressReason suppressReason(String target, Kind kind, Target policy, Evaluation eval, Instant now) {
+    private SuppressReason suppressReason(String target, Kind kind, Target policy, Judged current, Instant now) {
         // 축소는 급하지 않다 — 과부하 이벤트가 열려 있으면 판단이 진행 중인 것으로 보고 버린다.
         if (kind == Kind.SCALE_IN && events.existsOpen(target)) {
             return SuppressReason.ACTIVE_DECISION;
@@ -167,7 +174,7 @@ public class AlertTriggerService {
                 && (kind == Kind.SCALE_IN || overloadDecidedSince(target, Set.of(Outcome.EXECUTED), cooldownSince))) {
             return SuppressReason.COOLDOWN;
         }
-        if (unchangedSinceUnactedDecision(target, kind, policy, eval, now)) {
+        if (unchangedSinceUnactedDecision(target, kind, policy, current, now)) {
             return SuppressReason.UNCHANGED_SITUATION;
         }
         return null;
@@ -180,11 +187,10 @@ public class AlertTriggerService {
     }
 
     /** 억제 시간 안의 직전 AI 판단이 조치로 이어지지 않았고, 그때보다 나빠지지 않았는가. */
-    private boolean unchangedSinceUnactedDecision(String target, Kind kind, Target policy, Evaluation eval,
+    private boolean unchangedSinceUnactedDecision(String target, Kind kind, Target policy, Judged current,
             Instant now) {
         Instant since = now.minus(props.policy().rejudgeSuppressWindow());
         Map<String, Rule> rules = policy.rulesFor(kind);
-        Judged current = judged(eval.score(), eval.results(), rules);
         return decisions.search(new Search(since, null, policy.resource(), null, null, 1, RECENT_DECISIONS))
                 .items().stream()
                 // LLM 을 부르지 않은 기본 정책 기록 (상한 도달 등) 은 상황을 판단한 적이 없으므로 기준이 되지 못한다.
@@ -196,7 +202,7 @@ public class AlertTriggerService {
                 .map(Decision::eventId)
                 .flatMap(events::findById)
                 // judged 필드가 생기기 전에 저장된 이벤트는 저장된 점수 · 규칙 값으로 대신한다.
-                .map(e -> e.judged() != null ? e.judged() : judged(e.score(), e.rules(), rules))
+                .map(e -> e.judged() != null ? e.judged() : judged(e.score(), e.rules(), rules, null))
                 .filter(base -> !worsened(base, current))
                 .isPresent();
     }
@@ -207,15 +213,22 @@ public class AlertTriggerService {
                 .orElse(Kind.OVERLOAD);
     }
 
-    private static Judged judged(double score, List<RuleResult> results, Map<String, Rule> rules) {
+    private static Judged judged(double score, List<RuleResult> results, Map<String, Rule> rules,
+            Boolean atMax) {
         return new Judged(score, results.stream().filter(r -> r.breached() && rules.containsKey(r.name()))
                 .map(r -> new BreachedRule(r.name(),
                         ThresholdEvaluator.contribution(r, rules.get(r.name()).weight())))
-                .toList());
+                .toList(), atMax);
     }
 
-    /** 합산 점수가 올랐거나, 새로 넘은 규칙이 있거나, 이미 넘었던 규칙 하나가 더 나빠졌는가 (다른 규칙의 회복이 이를 가리지 않게 따로 본다). */
+    /**
+     * 합산 점수가 올랐거나, 새로 넘은 규칙이 있거나, 이미 넘었던 규칙 하나가 더 나빠졌는가 (다른 규칙의 회복이 이를 가리지 않게 따로 본다).
+     * WAS 태스크가 그 뒤 최대치에 닿았으면 점수가 그대로여도 나빠진 것이다 — 그때부터 최대치 조정이 가능하다.
+     */
     private boolean worsened(Judged base, Judged current) {
+        if (Boolean.TRUE.equals(current.atMax()) && !Boolean.TRUE.equals(base.atMax())) {
+            return true;
+        }
         Map<String, Double> before = base.breachedRules().stream()
                 .collect(Collectors.toMap(BreachedRule::name, BreachedRule::score));
         return exceedsMargin(base.score(), current.score()) || current.breachedRules().stream()

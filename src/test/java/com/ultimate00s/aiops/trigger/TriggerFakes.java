@@ -3,6 +3,7 @@ package com.ultimate00s.aiops.trigger;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent;
 import com.ultimate00s.aiops.trigger.domain.IncidentHandler;
 import com.ultimate00s.aiops.trigger.domain.MetricsClient;
+import com.ultimate00s.aiops.trigger.domain.WasCapacity;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -56,6 +57,21 @@ class TriggerFakes {
                 throw failure;
             }
         }
+    }
+
+    static class FakeWasCapacity implements WasCapacity {
+        volatile boolean atMax;
+
+        @Override
+        public boolean atMax(String target) {
+            return atMax;
+        }
+    }
+
+    @Bean
+    @Primary
+    FakeWasCapacity fakeWasCapacity() {
+        return new FakeWasCapacity();
     }
 
     @Bean

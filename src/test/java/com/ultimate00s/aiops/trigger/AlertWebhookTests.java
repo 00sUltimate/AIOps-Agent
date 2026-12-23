@@ -12,6 +12,7 @@ import com.ultimate00s.aiops.decision.domain.Decision.Mode;
 import com.ultimate00s.aiops.decision.domain.DecisionRepository;
 import com.ultimate00s.aiops.decision.domain.Outcome;
 import com.ultimate00s.aiops.trigger.TriggerFakes.FakeMetrics;
+import com.ultimate00s.aiops.trigger.TriggerFakes.FakeWasCapacity;
 import com.ultimate00s.aiops.trigger.TriggerFakes.RecordingHandler;
 import com.ultimate00s.aiops.trigger.domain.EventRepository;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent;
@@ -71,6 +72,7 @@ class AlertWebhookTests {
     @Autowired AiopsProperties props;
     @Autowired FakeMetrics metrics;
     @Autowired RecordingHandler handler;
+    @Autowired FakeWasCapacity wasCapacity;
 
     MockMvc mvc;
 
@@ -84,6 +86,7 @@ class AlertWebhookTests {
         metrics.queried.clear();
         handler.handled.clear();
         handler.failure = null;
+        wasCapacity.atMax = false;
     }
 
     String promql(String target, String rule) {
@@ -401,6 +404,19 @@ class AlertWebhookTests {
         set("cpu_high", 2.0);
         fire(WAS);
         assertThat(handler.handled).hasSize(2);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, 2", "false, 1"})
+    void refireIsJudgedAgainOnlyWhenTasksReachedMaxSinceLastDecision(boolean atMaxNow, int judgements)
+            throws Exception {
+        set("cpu_high", 1.5);
+        fire(WAS);
+        judged(Outcome.NO_ACTION, minutesAgo(10));
+        wasCapacity.atMax = atMaxNow;
+        fire(WAS);
+        assertThat(handler.handled).hasSize(judgements);
+        assertThat(suppressed()).hasSize(2 - judgements);
     }
 
     @Test

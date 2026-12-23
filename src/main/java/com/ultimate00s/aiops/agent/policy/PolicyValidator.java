@@ -8,6 +8,7 @@ import com.ultimate00s.aiops.config.AiopsProperties;
 import com.ultimate00s.aiops.config.AiopsProperties.Aws;
 import com.ultimate00s.aiops.trigger.application.ThresholdEvaluator;
 import com.ultimate00s.aiops.trigger.domain.IncidentEvent.Kind;
+import com.ultimate00s.aiops.trigger.domain.WasCapacity;
 import java.util.ArrayList;
 import java.util.List;
 import org.slf4j.Logger;
@@ -19,7 +20,7 @@ import org.springframework.stereotype.Component;
  * 현재 상태가 필요한 검사는 {@link CloudGateway} 로 읽고, 읽지 못하면 차단한다 (fail-closed).
  */
 @Component
-public class PolicyValidator {
+public class PolicyValidator implements WasCapacity {
 
     public static final String UNKNOWN_ACTION = "UNKNOWN_ACTION";
     public static final String LOW_CONFIDENCE = "LOW_CONFIDENCE";
@@ -115,6 +116,10 @@ public class PolicyValidator {
         if (max - currentMax > ecs.maxStep()) {
             violations.add(STEP_TOO_LARGE);
         }
+        checkAtMax(current, currentMax, violations);
+    }
+
+    private static void checkAtMax(EcsService current, int currentMax, List<String> violations) {
         // 최대치에 닿지 않았거나, 줄이려는 중이거나, 뜨는 중인 태스크가 있으면 오토 스케일링이 아직 일하는 중이다.
         if (current.desiredCount() != currentMax || current.runningCount() != currentMax) {
             violations.add(NOT_AT_MAX);
@@ -124,6 +129,24 @@ public class PolicyValidator {
         }
         if (current.deploymentInProgress()) {
             violations.add(DEPLOYMENT_IN_PROGRESS);
+        }
+    }
+
+    @Override
+    public boolean atMax(String target) {
+        var ecs = props.aws().ecs();
+        // asg 키가 없는 대상이 WAS 다 — 데이터 계층은 비어 있어도 키가 있다.
+        if (!ecs.configured() || props.policy().targets().get(target).asg() != null) {
+            return false;
+        }
+        try {
+            List<String> violations = new ArrayList<>();
+            checkAtMax(cloud.describeEcsService(ecs.cluster(), ecs.service()),
+                    cloud.describeEcsScaling(ecs.cluster(), ecs.service()).maxCapacity(), violations);
+            return violations.isEmpty();
+        } catch (RuntimeException e) {
+            log.warn("최대치 도달 여부 조회 실패 — 미도달로 본다: target={}", target, e);
+            return false;
         }
     }
 
