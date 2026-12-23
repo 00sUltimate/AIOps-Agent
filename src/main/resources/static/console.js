@@ -73,7 +73,7 @@ function setConn(state) {
 
 export const now = () => kst(new Date()).time;
 
-export const REFRESH_MS = 30000;
+export const REFRESH_MS = 1000;
 
 // 탭이 보이지 않으면 건너뛴다. tick 이 진행 중 요청 여부를 스스로 판단한다.
 export function every(ms, tick) {
