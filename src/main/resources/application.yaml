@@ -95,6 +95,7 @@ aiops:
       service: ${AIOPS_ECS_SERVICE:}
       min-count: 1                        # 태스크 중지 뒤에도 남아야 하는 실행 중 태스크 수
       max-count: ${AIOPS_ECS_MAX_COUNT:6} # 오토 스케일링 최대치를 올릴 수 있는 절대 상한
+      default-max-count: ${AIOPS_ECS_DEFAULT_MAX_COUNT:4} # 부하가 끝나면 되돌릴 평시 최대치 (인프라가 만든 값과 같게)
       max-step: 2
     target-group-arn: ${AIOPS_TARGET_GROUP_ARN:}
     asg:

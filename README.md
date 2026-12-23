@@ -30,6 +30,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 | `AIOPS_LLM_MODEL` | 아니오 | 없음 | 모델 이름. LLM 셋 중 하나라도 비면 기동은 되고 (경고 로그) 모든 판단이 기본 정책 `NO_ACTION` 이 된다 |
 | `AIOPS_ECS_CLUSTER` · `AIOPS_ECS_SERVICE` | 아니오 | 없음 | 오토 스케일링 최대치 조정 · 태스크 중지 대상 ECS 서비스의 이름 (ARN 아님). 비면 해당 도구 · 조치가 막힌다 |
 | `AIOPS_ECS_MAX_COUNT` | 아니오 | `6` | `ECS_SET_MAX` 로 올릴 수 있는 최대 태스크 수의 절대 상한 |
+| `AIOPS_ECS_DEFAULT_MAX_COUNT` | 아니오 | `4` | 부하가 끝난 뒤 되돌릴 평시 최대 태스크 수. 인프라가 만든 최대치와 같게 둔다. `AIOPS_ECS_MAX_COUNT` 보다 크면 기동 실패 |
 | `AIOPS_TARGET_GROUP_ARN` | 아니오 | 없음 | `describe_target_health` 대상 그룹 |
 | `AIOPS_ASG_NAMES` | 아니오 | 없음 | 조회 · desired 변경을 허용할 ASG 이름 (쉼표 구분 allowlist). desired 는 늘리기만 허용하고 (예외는 축소 이벤트에서 데이터 계층 ASG 의 1 → 0), 이 목록은 구성원 재부팅 허용 범위도 정한다. 목록의 ASG 가 실제로 없으면 재부팅 제안이 모두 `STATE_UNAVAILABLE` 로 막힌다 |
 | `AIOPS_POSTGRES_ASG_NAME` · `AIOPS_REDIS_ASG_NAME` · `AIOPS_MONGODB_ASG_NAME` | 아니오 | 없음 | 계층별 2번째 노드 ASG 이름. 같은 이름이 `AIOPS_ASG_NAMES` 에도 있어야 하고, 그 ASG 는 그 계층의 이벤트만 조정한다. 두 계층에 같은 이름을 넣으면 기동 실패. **이름을 설정하지 않은 계층의 ASG 는 `AIOPS_ASG_NAMES` 에 넣지 않는다** (주인을 알 수 없어 `ecs:was-api` 이벤트가 조정할 수 있다). 비면 그 계층의 `ASG_SET_DESIRED` 를 `TARGET_NOT_CONFIGURED` 로 막고 경고 로그 · 판단 타임라인에 남긴다 |
@@ -82,8 +83,8 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 본문은 Alertmanager 웹훅 형식이고, 알림 라벨 `target` 이 `application.yaml` 의 `aiops.policy.targets` 키와 같은 `firing` 알림만 (`notify_only="true"` 라벨이 붙은 알림 전용 알림은 제외) 처리한다. `scale_in="true"` 라벨이 붙은 알림은 아래 "축소 이벤트" 로, 나머지는 과부하 이벤트로 다룬다. 처리에 성공하면 `202` (무시한 알림도 포함). Prometheus 조회 실패 등 처리 중 예외는 `5xx` 로 나가 Alertmanager 가 재시도한다.
 
 1. 대상의 규칙 PromQL 을 Prometheus 로 조회해 `score = Σ weight·max(0, (값−임계값)/임계값)` 를 계산한다. `score ≥ 1.0` 이거나 `critical` 규칙이 임계값을 넘으면 통과. 모든 지표가 비면 이벤트를 만들지 않는다.
-2. 억제 순서: `alert-only` 대상 → 점수 미달 → 같은 대상 · 같은 종류의 `OPEN` 이벤트 (병합) → 활성 판단 (`IN_PROGRESS` · `PENDING_APPROVAL` 이 `active-decision-window` 안, `SUPPRESSED`/`ACTIVE_DECISION`) → 쿨다운 (`EXECUTED` 판단이 `cooldown` 안, `SUPPRESSED`/`COOLDOWN`) → 조치 없이 끝난 판단 (`SUPPRESSED`/`UNCHANGED_SITUATION`). 과부하 알림의 활성 판단 · 쿨다운은 축소 이벤트에서 나온 판단을 세지 않는다.
-   마지막 것은 같은 대상의 직전 AI 판단이 `NO_ACTION` · `DRY_RUN` · `POLICY_BLOCKED` · `EXECUTION_FAILED` 이고, 그 기록의 `decidedAt` (판단이 끝난 시각이 아니라 이벤트를 감지한 시각) 이 `rejudge-suppress-window` (`aiops.policy`, 기본 30분, `0s` 면 끔) 안일 때다. LLM 을 부르지 않은 기본 정책 기록 (상한 도달 · 설정 없음) 과 조치 없이 끝난 다른 종류의 판단은 직전 판단으로 치지 않는다.
+2. 억제 순서: `alert-only` 대상 → 점수 미달 → 같은 대상 · 같은 종류의 `OPEN` 이벤트 (병합) → 활성 판단 (`IN_PROGRESS` · `PENDING_APPROVAL` 이 `active-decision-window` 안, `SUPPRESSED`/`ACTIVE_DECISION`) → 쿨다운 (`EXECUTED` 판단이 `cooldown` 안, `SUPPRESSED`/`COOLDOWN`) → 조치 없이 끝난 판단 (`SUPPRESSED`/`UNCHANGED_SITUATION`). 과부하 알림의 활성 판단 · 쿨다운은 축소 이벤트에서 나온 판단과 WAS 최대치 복원 기록을 세지 않는다.
+   마지막 것은 같은 대상의 직전 AI 판단이 `NO_ACTION` · `DRY_RUN` · `POLICY_BLOCKED` · `EXECUTION_FAILED` 이고, 그 기록의 `decidedAt` (판단이 끝난 시각이 아니라 이벤트를 감지한 시각) 이 `rejudge-suppress-window` (`aiops.policy`, 기본 30분, `0s` 면 끔) 안일 때다. LLM 을 부르지 않은 기본 정책 기록 (상한 도달 · 설정 없음) 과 조치 없이 끝난 다른 종류의 판단은 직전 판단으로 치지 않는다. 직전 AI 판단 뒤에 WAS 최대치가 복원됐으면 억제하지 않는다.
    그 판단 때보다 나빠졌으면 억제하지 않고 다시 판단한다. 나빠짐은 ① 그때 넘지 않았던 규칙이 넘었거나 ② 어느 한 규칙의 점수 몫 (`weight·max(0, (값−임계값)/임계값)`) 이나 ③ 합산 점수가 `기준 + rejudge-score-margin × max(1, 기준)` (`aiops.policy`, 기본 0.1 — 기준이 1 미만이면 +0.1, 1 이상이면 +10%) 을 넘었거나 ④ WAS 과부하에서 그때는 태스크가 최대치에 닿지 않았는데 지금은 닿은 것이다 (`ECS_SET_MAX` 를 허용하는 태스크 상태와 같다. ECS 가 설정되지 않았거나 조회에 실패하면 닿지 않은 것으로 본다). 기준은 이벤트의 `judged` (판단을 시작할 때의 점수 · 넘은 규칙별 몫 · 최대치 도달 여부 `atMax`) 이고 병합으로 바뀌지 않는다. `judged` 가 없는 예전 이벤트는 저장된 `score` · `rules` 로 비교하고, `atMax` 가 없으면 닿지 않았던 것으로 본다.
    억제된 알림은 `aiops_events` 에 `SUPPRESSED` 와 사유로 남고 LLM 을 부르지 않는다.
    재판단 억제의 한계:
@@ -135,7 +136,7 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
    LLM 으로 나가는 내용과 저장하는 `transcript` 는 비밀 가림 (`password` · `secret` · `token` · `api key` · `authorization` 값, `Bearer …`, `AKIA…`, URI 의 `user:pass@`) 을 거친다.
 3. 정책 검사 (AI 출력보다 우선): `NO_ACTION` L1 · `ECS_SET_MAX` · `ECS_STOP_TASK` · `ASG_SET_DESIRED` · `EC2_REBOOT` L2 · `PROPOSE_CHANGE` L3 (`PENDING_APPROVAL`) · 그 밖 L4 (`UNKNOWN_ACTION`).
    위반 코드: `LOW_CONFIDENCE` · `TARGET_NOT_CONFIGURED` · `NOT_SCALE_OUT` · `SCALE_IN_NOT_ALLOWED` · `NOT_SCALE_IN` · `SCALE_IN_RULES_NOT_MET` · `EVENT_CLOSED` · `OUT_OF_RANGE` · `STEP_TOO_LARGE` · `DEPLOYMENT_IN_PROGRESS` · `NOT_AT_MAX` · `TASKS_PENDING` · `TOO_FEW_RUNNING_TASKS` · `TASK_NOT_IN_SERVICE` · `ASG_NOT_ALLOWED` · `INSTANCE_NOT_ALLOWED` · `STATE_UNAVAILABLE` (상태 조회 실패 — 막는다).
-   `ECS_SET_MAX` 는 태스크 수를 직접 바꾸지 않고 ECS 서비스 오토 스케일링의 최대치만 올린다 (최소치는 그대로). 새 최대치가 현재 최대치보다 크고 `max-count` 이하 · 증가폭 `max-step` 이하이며, 원하는 태스크 수 (desired) 와 실행 중 태스크 수가 모두 현재 최대치와 같고 (아니면 `NOT_AT_MAX`) 대기 중 태스크 (`TASKS_PENDING`) 와 진행 중 배포가 없을 때만 통과한다. 오토 스케일링 대상으로 등록돼 있지 않으면 `STATE_UNAVAILABLE` 다. 올린 최대치를 코어가 다시 내리지는 않는다.
+   `ECS_SET_MAX` 는 태스크 수를 직접 바꾸지 않고 ECS 서비스 오토 스케일링의 최대치만 올린다 (최소치는 그대로). 새 최대치가 현재 최대치보다 크고 `max-count` 이하 · 증가폭 `max-step` 이하이며, 원하는 태스크 수 (desired) 와 실행 중 태스크 수가 모두 현재 최대치와 같고 (아니면 `NOT_AT_MAX`) 대기 중 태스크 (`TASKS_PENDING`) 와 진행 중 배포가 없을 때만 통과한다. 오토 스케일링 대상으로 등록돼 있지 않으면 `STATE_UNAVAILABLE` 다. 올린 최대치는 부하가 끝나면 코어가 기본값으로 되돌린다 (아래 "WAS 최대치 복원").
    `ECS_STOP_TASK` 는 실행 중 태스크가 `min-count` (1) 이하이면 `TOO_FEW_RUNNING_TASKS` 로 막는다.
    허용 목록 안이라도 다른 대상이 `asg` 로 가진 ASG 는 `ASG_NOT_ALLOWED` 다. `asg` 가 정해진 대상 (데이터 계층) 은 자기 ASG 만 조정한다. 허용 목록 ASG 의 구성원 재부팅에도 같은 규칙을 적용하고, 어긋나면 `INSTANCE_NOT_ALLOWED` 다 (고정 재부팅 목록에 함께 있어도). 과부하 이벤트에서 ASG 의 desired 를 줄이는 제안은 `SCALE_IN_NOT_ALLOWED` 다.
    축소 이벤트에서는 `NO_ACTION` 과 그 대상 ASG 의 1 → 0 만 허용하고 나머지 (늘리기 · 재부팅 · `PROPOSE_CHANGE` 등) 는 `NOT_SCALE_IN` 이다. 축소 제안이면 축소 규칙을 판단 직후와 실행 직전에 지금 값으로 다시 평가하고, 어긋나면 `SCALE_IN_RULES_NOT_MET` 다.
@@ -145,6 +146,15 @@ export AIOPS_WEBHOOK_TOKEN='<웹훅 토큰>'          # 필수. 비어 있으면
 WAS 조치 뒤 검증의 한계:
 - 검증하는 8분 동안 이벤트가 열려 있어, 그 사이 새로 넘은 규칙의 알림은 병합만 되고 다시 판단하지 않는다.
 - 검증 중에 프로세스가 죽으면 `IN_PROGRESS` 기록이 남아 감지 시각부터 `active-decision-window` (기본 15분) 동안 그 대상의 과부하 판단이 막힌다.
+
+### WAS 최대치 복원
+
+`AUTO` 모드에서 5분마다 WAS 상태를 확인해, 코어가 올린 최대치를 LLM 없이 `default-max-count` (기본 4) 로 되돌린다. 아래가 모두 참일 때만 실행한다.
+
+- 현재 최대치가 기본값보다 크고, 원하는 태스크 수와 실행 중 태스크 수가 모두 기본값보다 작다.
+- 현재 최대치가 코어가 마지막으로 실행에 성공한 `ECS_SET_MAX` 의 값과 같다. 사람이 바꾼 최대치는 건드리지 않고, 기록이 없으면 복원하지 않는다. 사람이 같은 값으로 다시 설정한 것은 구분하지 못한다.
+
+복원은 이벤트 없이 `DEFAULT_POLICY` · `ECS_SET_MAX` 판단 기록으로 남고, 실패하면 `EXECUTION_FAILED` 로 기록한 뒤 다음 주기에 다시 시도한다.
 
 ## ECR 배포 (CD)
 

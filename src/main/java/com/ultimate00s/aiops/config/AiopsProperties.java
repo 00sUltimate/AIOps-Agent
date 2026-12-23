@@ -76,9 +76,17 @@ public record AiopsProperties(
         }
     }
 
-    // minCount 는 태스크 중지 뒤에도 남아야 하는 실행 중 태스크 수, maxCount · maxStep 은 오토 스케일링 최대치의 절대 상한과 증가폭이다.
+    // minCount 는 태스크 중지 뒤에도 남아야 하는 실행 중 태스크 수, maxCount · maxStep 은 오토 스케일링 최대치의 절대 상한과 증가폭,
+    // defaultMaxCount 는 부하가 끝난 뒤 되돌릴 평시 최대치다.
     public record Ecs(String cluster, String service, @Positive int minCount, @Positive int maxCount,
-            @Positive int maxStep) {
+            @Positive int defaultMaxCount, @Positive int maxStep) {
+
+        public Ecs {
+            if (defaultMaxCount > maxCount) {
+                throw new IllegalArgumentException("aiops.aws.ecs.default-max-count (" + defaultMaxCount
+                        + ") must not exceed max-count (" + maxCount + ")");
+            }
+        }
 
         public boolean configured() {
             return StringUtils.hasText(cluster) && StringUtils.hasText(service);

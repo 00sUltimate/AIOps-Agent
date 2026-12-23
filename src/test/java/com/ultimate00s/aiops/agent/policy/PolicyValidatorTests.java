@@ -198,7 +198,7 @@ class PolicyValidatorTests {
 
     @Test
     void unconfiguredTargetsBlock() {
-        props = AgentFakes.withAws(props, new Aws(new Ecs("", "", 1, 6, 2), "", new Asg(List.of(), 1), List.of()));
+        props = AgentFakes.withAws(props, new Aws(new Ecs("", "", 1, 6, 4, 2), "", new Asg(List.of(), 1), List.of()));
         assertThat(check("ECS_SET_MAX", Map.of("maxCapacity", 3)).violations())
                 .containsExactly(TARGET_NOT_CONFIGURED);
         assertThat(check("ECS_STOP_TASK", Map.of("taskArn", "arn:task/1")).violations())
